@@ -267,3 +267,26 @@ test("una variante agotada empieza un promedio nuevo y recupera la ficha de cost
   assert.equal(h.get(another).stock, 0);
   assert.deepEqual(h.get(otherCost), history);
 });
+
+test("registra el desglose original de flete y gastos, admite reintentos y conserva las reservas al anular", async () => {
+  const h = setup();
+  const charges = { freight: { amount: 2.5, currency: "USD" }, other: { amount: 750, currency: "CRC" } };
+  const input = { ...purchase, exchangeRate: 500, charges };
+  delete input.expensesCRC;
+  await assert.rejects(h.run({ ...input, expensesCRC: 100 }), { code: "invalid-argument" });
+  await assert.rejects(h.run({ ...input, exchangeRate: 0 }), { code: "invalid-argument" });
+  const result = await h.run(input);
+  assert.equal(result.totalCRC, 12000);
+  assert.deepEqual(await h.run(input), result);
+  const saved = h.get(path);
+  assert.deepEqual(saved.charges.freight, { currency: "USD", amount: 2.5, amountCRC: 1250 });
+  assert.deepEqual(saved.charges.other, { currency: "CRC", amount: 750, amountCRC: 750 });
+  assert.equal(saved.expensesCRC, 2000);
+  assert.equal(saved.items[0].unitCostCRC, 6000);
+  assert.equal(h.get(variant).stock, 7);
+  assert.equal(h.get(variant).charges, undefined);
+  await h.run(cancel);
+  assert.equal(h.get(variant).stock, 5);
+  assert.equal(h.get(variant).reservedStock, 2);
+  assert.equal(h.get(path).charges.freight.amountCRC, 1250);
+});

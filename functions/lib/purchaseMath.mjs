@@ -24,10 +24,41 @@ export function averageCost(before, oldCostCRC, quantity, lineTotalCRC) {
   return Number(rounded(BigInt(before) * opening + incoming * 100n, BigInt(before + quantity))) / 10000;
 }
 
-export function calculatePurchase({ currency = 'CRC', exchangeRate, expensesCRC = 0, items }) {
+function charge(value) {
+  if (!value || !['CRC', 'USD'].includes(value.currency) ||
+      Object.keys(value).some(k => !['amount', 'currency'].includes(k))) {
+    throw new Error('Revisá la moneda y el monto de cada gasto.');
+  }
+  const cents = decimal(value.amount, 2, 1e9, 'Revisá el flete y los otros gastos.', true);
+  return { currency: value.currency, cents };
+}
+
+function expenseDetails(charges, expensesCRC, currency, exchangeRate) {
+  // Las versiones anteriores enviaban solo un monto en colones. Conservar la
+  // misma huella en sus reintentos y no aceptar un segundo total del cliente.
+  const detailed = charges !== undefined;
+  if (detailed && (expensesCRC !== undefined || !charges || typeof charges !== 'object' ||
+      Object.keys(charges).some(k => !['freight', 'other'].includes(k)))) {
+    throw new Error('Revisá el desglose de los gastos.');
+  }
+  const parts = detailed ? [charge(charges.freight), charge(charges.other)] : [];
+  const needRate = currency === 'USD' || parts.some(c => c.currency === 'USD' && c.cents > 0n);
+  const rate = needRate ? decimal(exchangeRate, 4, 100000, 'Revisá el tipo de cambio en colones por dólar.') : 10000n;
+  if (!detailed) return { rate, expenses: decimal(expensesCRC === undefined ? 0 : expensesCRC, 2, 1e9, 'Revisá los gastos en colones.', true) };
+  let expenses = 0n;
+  const [freight, other] = parts.map(({ currency, cents }) => {
+    const local = currency === 'USD' ? rounded(cents * rate, 10000n) : cents;
+    if (cents && !local) throw new Error('Revisá el tipo de cambio de los gastos.');
+    expenses += local;
+    return { amount: asCRC(cents), currency, amountCRC: asCRC(local) };
+  });
+  if (expenses > 100000000000n) throw new Error('Revisá el importe total de los gastos.');
+  return { rate, expenses, breakdown: { freight, other } };
+}
+
+export function calculatePurchase({ currency = 'CRC', exchangeRate, expensesCRC, charges, items }) {
   if (!['CRC', 'USD'].includes(currency)) throw new Error('Elegí colones o dólares.');
-  const rate = currency === 'CRC' ? 10000n : decimal(exchangeRate, 4, 100000, 'Revisá el tipo de cambio en colones por dólar.');
-  const expenses = decimal(expensesCRC, 2, 1e9, 'Revisá los gastos en colones.', true);
+  const { rate, expenses, breakdown } = expenseDetails(charges, expensesCRC, currency, exchangeRate);
   if (!Array.isArray(items) || items.length < 1 || items.length > 50) throw new Error('Agregá de 1 a 50 variantes.');
   let sum = 0n;
   const lines = items.map(item => {
@@ -39,7 +70,7 @@ export function calculatePurchase({ currency = 'CRC', exchangeRate, expensesCRC 
     sum += value;
     return { quantity, unitCost: asCRC(cost), value };
   });
-  const subtotal = rounded(sum * rate, 10000n);
+  const subtotal = currency === 'USD' ? rounded(sum * rate, 10000n) : sum;
   const total = subtotal + expenses;
   if (subtotal < 1n || total > 1000000000000000n) throw new Error('Revisá el importe total de la compra.');
 
@@ -52,6 +83,7 @@ export function calculatePurchase({ currency = 'CRC', exchangeRate, expensesCRC 
   for (let i = 0; i < extra; i++) allocation[order[i].i]++;
   return {
     currency, exchangeRate: Number(rate) / 10000, expensesCRC: asCRC(expenses),
+    ...(breakdown ? { charges: breakdown } : {}),
     subtotalCRC: asCRC(subtotal), totalCRC: asCRC(total),
     items: lines.map(({ quantity, unitCost }, i) => {
       const lineTotalCRC = asCRC(allocation[i]);
