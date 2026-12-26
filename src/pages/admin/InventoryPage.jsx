@@ -1,0 +1,204 @@
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { ArrowUpRight, Boxes, Check, ChevronDown, Pencil, Plus, Search, Settings2, SlidersHorizontal, X } from 'lucide-react';
+import { useAuth } from '../../contexts/AuthContext';
+import { useCollection } from '../../hooks/useCollection';
+import useInventory, { useInventoryView } from '../../hooks/useInventory';
+import usePageTitle from '../../hooks/usePageTitle';
+import { inventoryRows, inventoryView, selectProducts } from '../../utils/inventory';
+import { formatCRC } from '../../utils/formatters';
+import { getVariantPrice } from '../../utils/productPrice';
+import { InventoryFilters, LeggingForm, StockForm, ViewForm } from '../../components/admin/InventoryForm';
+import LoadError from '../../components/ui/LoadError';
+
+const loading = <p role="status" className="p-8 text-sm font-semibold text-slate-600">Cargando inventario…</p>;
+const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-3 text-sm font-bold transition-colors';
+const secondary = button + ' bg-white border border-slate-200 text-slate-700 hover:bg-slate-100';
+const byName = (a, b) => (a.name || '').localeCompare(b.name, 'es');
+
+export default function InventoryPage() {
+  usePageTitle('Inventario | Aquí Pauli');
+  const { user } = useAuth();
+  const profile = useInventoryView(user.uid);
+  const products = useCollection('products');
+  const categories = useCollection('categories');
+  const brands = useCollection('brands');
+  const sources = [profile, products, categories, brands];
+  if (sources.some(s => s.error)) return <LoadError onRetry={() => sources.forEach(s => s.retry())}/>;
+  if (sources.some(s => s.loading)) return loading;
+  return <Inventory key={user.uid} uid={user.uid} saved={profile.saved} products={products.data}
+    categories={categories.data.filter(c => !c.deleted).sort(byName)} brands={brands.data.filter(b => !b.deleted).sort(byName)} />;
+}
+
+function Inventory({ uid, saved, products, categories, brands }) {
+  const [preferences, setPreferences] = useState(() => inventoryView(saved, categories, brands));
+  const [search, setSearch] = useState('');
+  const [filters, setFilters] = useState(false);
+  const [modal, setModal] = useState(null);
+  const [notice, setNotice] = useState('');
+  const view = inventoryView(preferences, categories, brands);
+  const selected = selectProducts(products, categories, view);
+  const data = useInventory(selected);
+  const rows = data.variants ? inventoryRows(selected, data.variants, brands, { stock: view.stock, search }) : [];
+  const groups = new Map();
+  for (const row of rows) {
+    if (!groups.has(row.product)) groups.set(row.product, []);
+    groups.get(row.product).push(row);
+  }
+  const sum = key => rows.reduce((total, row) => total + (row[key] || 0), 0);
+  const filtered = [view.brand, view.visibility, view.stock].filter(Boolean).length;
+  const bind = key => ({ value: view[key], onChange: e => setPreferences({ ...view, [key]: e.target.value }) });
+  function clear(scope) {
+    setPreferences({ ...view, scope, brand: '', stock: '', visibility: '' });
+    setSearch('');
+    setNotice('');
+  }
+  function done(message) {
+    setModal(null);
+    setNotice(message);
+  }
+  const shared = { categories, brands, onClose: () => setModal(null) };
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-black tracking-tight max-md:hidden">Inventario</h1>
+        <div className="flex flex-1 justify-between md:justify-end gap-2">
+          <button onClick={() => setModal('settings')} className={secondary}><Settings2 size={17}/> Mi vista</button>
+          <button onClick={() => setModal('new')} className={button + ' text-white bg-rose-600 hover:bg-rose-700'}><Plus size={18}/> Nueva licra</button>
+        </div>
+      </div>
+      {notice && <div role="status" className="flex items-center gap-2 rounded-xl bg-emerald-50 px-3 py-2 text-emerald-900 text-sm">
+        <Check className="size-4 shrink-0"/><span className="flex-1">{notice}</span>
+        <button aria-label="Cerrar aviso" className="p-1.5" onClick={() => setNotice('')}><X size={16}/></button>
+      </div>}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex gap-1 rounded-xl bg-slate-200/70 p-1">
+            {[['licras', 'Licras'], ['all', 'Todo']].map(([id, text]) =>
+              <button key={id} aria-pressed={view.scope === id} onClick={() => clear(id)}
+                className={'rounded-lg px-4 py-2 text-sm font-bold ' + (view.scope === id ? 'bg-white shadow-sm text-rose-700' : 'text-slate-600 hover:text-slate-900')}>{text}</button>
+            )}
+          </div>
+          <div className="relative min-w-0 flex-1 max-w-64">
+            <select aria-label="Ver por categoría" className="w-full appearance-none truncate text-sm font-semibold h-11 rounded-xl border border-slate-200 bg-white pl-3 pr-8"
+              value={view.scope.startsWith('cat:') ? view.scope : ''} onChange={e => clear(e.target.value)}>
+              <option value="" disabled>Categorías</option>
+              {categories.map(c => <option key={c.id} value={'cat:' + c.id}>{c.name}</option>)}
+            </select>
+            <ChevronDown className="pointer-events-none absolute top-3.5 right-2 size-4 text-slate-500"/>
+          </div>
+          <div className="flex w-full gap-2 lg:ml-auto lg:w-auto lg:flex-1 lg:max-w-lg">
+            <div className="relative flex-1 min-w-0">
+              <Search className="absolute left-3 top-3.5 size-4 text-slate-400" />
+              <input type="search" aria-label="Buscar por modelo, talla, color o SKU" value={search} onChange={e => setSearch(e.target.value)}
+                placeholder="Talla, color, SKU…" className="h-11 w-full pl-9 pr-1 rounded-xl bg-white border border-slate-200 outline-none focus:ring-2 focus:ring-rose-500 sm:text-sm"/>
+            </div>
+            <button aria-expanded={filters} className={secondary} onClick={() => setFilters(!filters)}>
+              <SlidersHorizontal size={16}/> Filtros{filtered > 0 && ' (' + filtered + ')'}
+            </button>
+          </div>
+        </div>
+        {filters && <div className="rounded-2xl border border-slate-200 bg-white p-4"><InventoryFilters brands={brands} bind={bind}/></div>}
+        {(filtered > 0 || search) && <button className="text-rose-700 text-sm font-semibold inline-flex gap-1 items-center" onClick={() => clear(view.scope)}>
+          <X size={16}/> Limpiar filtros
+        </button>}
+      </div>
+
+      {data.loading ? loading : data.error ? <LoadError onRetry={data.retry} message="No pudimos verificar todas las cantidades. Volvé a intentarlo."/> :
+        rows.length === 0 ? (
+          <div className="text-center rounded-2xl bg-white p-8 border border-slate-200 space-y-3">
+            <Boxes className="mx-auto size-10 text-rose-500"/>
+            {view.scope === 'licras' && !filtered && !search ? <>
+              <h2 className="font-bold">Todavía no hay licras</h2>
+              <p className="text-sm text-slate-600">Usá «Nueva licra» para registrar un modelo con sus tallas y colores. También aparecen los modelos con licra o leggings en el nombre o la categoría.</p>
+            </> : <h2 className="font-semibold">Sin resultados para esta selección</h2>}
+            <button className={secondary} onClick={() => clear('all')}>Ver todo el inventario</button>
+          </div>
+        ) : <>
+          <section aria-label="Unidades de la selección" className="grid grid-cols-3 rounded-2xl bg-white border border-slate-200 divide-x divide-slate-100 py-4">
+            {[['physical', 'Físicas'], ['reserved', 'Reservadas'], ['free', 'Libres']].map(([key, text]) =>
+              <div key={key} className="px-1 sm:px-6 text-center sm:text-left">
+                <div className="text-xs sm:text-sm text-slate-600 font-medium">{text}</div>
+                <div className={'mt-1 font-extrabold text-2xl tabular-nums ' + (key === 'free' ? 'text-emerald-700' : '')}>{sum(key)}</div>
+              </div>
+            )}
+          </section>
+          <div className="flex flex-wrap justify-between items-baseline gap-1 text-sm text-slate-600">
+            <p aria-live="polite" className="font-semibold">{groups.size} {groups.size === 1 ? 'modelo' : 'modelos'}</p>
+            <p className="text-xs">Libres = físicas menos reservadas</p>
+          </div>
+          {rows.some(r => r.kind === 'invalid') && <p role="alert" className="text-sm text-amber-800">Hay cantidades por revisar. Se excluyeron de los totales.</p>}
+          <div className="space-y-3">
+            {Array.from(groups, ([product, items]) => <Model key={product.id} product={product} items={items} view={view} onAdjust={setModal}/>)}
+          </div>
+        </>}
+      {modal === 'settings' && <ViewForm {...shared} uid={uid} view={view} onSaved={draft => {
+        setPreferences(draft);
+        setSearch('');
+        setFilters(false);
+        done('Vista inicial guardada en tu cuenta.');
+      }}/>}
+      {modal === 'new' && <LeggingForm {...shared} onSaved={name => {
+        clear('licras');
+        setSearch(name);
+        document.getElementById('admin-content')?.scrollTo(0, 0);
+        done('Borrador guardado. Podés revisarlo y publicarlo desde Productos.');
+      }}/>}
+      {modal?.variant && <StockForm row={modal} onClose={shared.onClose} onSaved={() => done('Existencias actualizadas.')}/>}
+    </div>
+  );
+}
+
+function Model({ product, items, view, onAdjust }) {
+  const image = product.images?.[0] || items[0].variant?.imageUrl;
+  return (
+    <article className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+      <div className="flex items-center gap-3 p-3 sm:px-5">
+        {image ? <img src={image} alt="" className="size-12 rounded-xl object-cover" loading="lazy"/> :
+          <div className="size-11 shrink-0 rounded-xl bg-rose-50 grid place-items-center text-rose-600"><Boxes size={21}/></div>}
+        <div className="flex-1 min-w-0">
+          <h2 className="font-bold text-sm sm:text-base break-words">{product.name}</h2>
+          <p className="text-xs text-slate-500 mt-0.5">{items[0].brand && items[0].brand + ' · '}
+            {!product.active ? <span className="text-amber-800">Sin publicar</span> : product.unlisted ? 'Solo con enlace' : 'Publicado'}</p>
+        </div>
+        <Link to="/admin/productos" state={{ productId: product.id }}
+          className="inline-flex gap-1 items-center text-xs text-rose-700 font-bold py-3 shrink-0 hover:underline" aria-label={'Ver ' + product.name + ' en Productos'}>
+          Productos <ArrowUpRight size={15}/>
+        </Link>
+      </div>
+      <ul className="divide-y divide-slate-100 border-t border-slate-100">
+        {items.map(row => {
+          const { variant, physical, reserved, free, kind } = row;
+          const price = getVariantPrice(product, variant);
+          const label = variant?.name || Object.values(variant?.attributes || {}).join(' / ') || 'Única';
+          return <li key={variant?.id || 'missing'} className="flex items-center justify-between flex-wrap gap-2 px-3 py-3 sm:px-5">
+            <div className="flex-1 min-w-[min(100%,10rem)]">
+              <div className="font-semibold text-sm break-words">{variant ? label : 'Sin variantes'}</div>
+              <div className="flex flex-wrap gap-x-3 gap-y-1 mt-0.5 text-xs text-slate-500">
+                {view.showSku && variant?.sku && <span className="break-all">{variant.sku}</span>}
+                {view.showPrice && variant && <span>{price ? formatCRC(price) : 'Sin precio'}</span>}
+                {variant?.active === false && <span>Inactiva</span>}
+                {variant?.commercialStatus === 'agotado' && <span>Marcada como agotada</span>}
+              </div>
+            </div>
+            {physical != null ? <div className="flex gap-2 items-center justify-between w-full sm:w-auto">
+              <div className="flex flex-1 sm:flex-none items-center gap-2 sm:gap-6">
+                {[['Físicas', physical], ['Reservadas', reserved], ['Libres', free]].map(([text, value]) =>
+                  <div key={text} className={'text-center flex-1 sm:min-w-20 rounded-lg px-1 py-1 ' +
+                    (text !== 'Libres' ? 'text-slate-600' : free ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-900')}>
+                    <div className="text-[11px]">{text}</div><div className="text-sm font-bold tabular-nums">{value}</div>
+                  </div>
+                )}
+              </div>
+              <button aria-label={'Ajustar ' + product.name + ' ' + label} onClick={() => onAdjust(row)}
+                className="inline-flex items-center gap-1.5 rounded-xl text-rose-700 bg-rose-50 hover:bg-rose-100 h-11 px-3 text-xs font-bold sm:ml-4">
+                <Pencil size={14}/> Ajustar
+              </button>
+            </div> : <p className="text-xs font-semibold text-slate-600">{{ order: 'Bajo pedido', invalid: 'Revisar cantidades', missing: 'Agregá tallas desde Productos' }[kind]}</p>}
+          </li>;
+        })}
+      </ul>
+    </article>
+  );
+}
