@@ -33,9 +33,10 @@ function StockPicker({ products, categories, filter, setFilter, lines, onAdd, on
   const [query, setQuery] = useState('');
   const [model, setModel] = useState('');
   const [limit, setLimit] = useState(6);
-  const { groups, group, children, subcategory, scope } = saleGroups(categories, filter);
-  const selected = useMemo(() => selectProducts(products, categories, { scope, subcategory }),
-    [products, categories, scope, subcategory]);
+  const { groups, group, children, subcategory, selected } = useMemo(() => {
+    const view = saleGroups(categories, filter);
+    return { ...view, selected: selectProducts(products, categories, view) };
+  }, [products, categories, filter]);
   const data = useInventory(selected);
   const available = useMemo(() => data.variants ? inventoryRows(selected, data.variants, [], { stock: 'free' })
     .filter(row => (row.variant.supplyType ?? row.product.supplyType ?? 'stock_propio') === 'stock_propio')
