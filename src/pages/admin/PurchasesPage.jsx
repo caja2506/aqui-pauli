@@ -15,6 +15,7 @@ const primary = btn + ' text-white bg-rose-600 hover:bg-rose-700';
 const outline = btn + ' bg-white text-slate-700 border border-slate-200 hover:bg-slate-50';
 const money = new Intl.NumberFormat('es-CR', { style: 'currency', currency: 'CRC', minimumFractionDigits: 0, maximumFractionDigits: 2 });
 const crc = value => money.format(value);
+const usd = value => 'US$ ' + value.toLocaleString('es-CR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const dateLabel = date => date.split('-').reverse().join('/');
 const units = record => record.items.reduce((total, item) => total + item.quantity, 0);
 const reference = record => record.invoice || 'Compra ' + record.id.slice(-6).toUpperCase();
@@ -111,6 +112,9 @@ function PurchaseRecord({ record, notify }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const voided = record.status === 'voided';
+  const charges = [['Flete', record.charges?.freight], ['Otros gastos', record.charges?.other]]
+    .filter(([, part]) => part?.amount > 0);
+  const dollars = record.currency === 'USD' || charges.some(([, part]) => part.currency === 'USD');
   async function cancelReceipt(e) {
     e.preventDefault();
     if (busy) return;
@@ -139,14 +143,20 @@ function PurchaseRecord({ record, notify }) {
       <ChevronDown className={'size-4 shrink-0 ' + (open ? 'rotate-180' : '')}/>
     </button>
     {open && <div className="bg-slate-50 p-4 space-y-3 text-sm">
-      {record.currency === 'USD' && <p>Tipo de cambio aplicado de {crc(record.exchangeRate)} por dólar</p>}
+      {dollars && <p>Tipo de cambio aplicado de ₡{record.exchangeRate.toLocaleString('es-CR', { maximumFractionDigits: 4 })} por dólar</p>}
       <p className="text-slate-600">Mercadería {crc(record.subtotalCRC)} · Gastos {crc(record.expensesCRC)}</p>
+      {!!charges.length && <dl className="text-xs text-slate-600 space-y-1">
+        {charges.map(([name, part]) => <div key={name} className="flex justify-between gap-2 flex-wrap">
+          <dt>{name}{part.currency === 'USD' && ' · ' + usd(part.amount)}</dt>
+          <dd>{crc(part.amountCRC)}</dd>
+        </div>)}
+      </dl>}
       {record.items.map((l, i) => <div key={i} className="border-t border-slate-200 pt-3">
         <div className="flex flex-wrap justify-between items-start gap-1 font-bold">
           <span className="min-w-0 break-words">{[l.productName, l.variantName || l.sku].filter(Boolean).join(' · ')}</span>
           <span>{crc(l.lineTotalCRC)}</span>
         </div>
-        <p className="text-xs text-slate-600 mt-1">{l.quantity} × {record.currency === 'USD' ? '$' + l.unitCost.toFixed(2) : crc(l.unitCost)} · Con gastos {crc(l.unitCostCRC)} por unidad</p>
+        <p className="text-xs text-slate-600 mt-1">{l.quantity} × {record.currency === 'USD' ? usd(l.unitCost) : crc(l.unitCost)} · Con gastos {crc(l.unitCostCRC)} por unidad</p>
         <p className="text-xs text-slate-600 mt-1">Existencias {l.before} → {l.after} · Costo promedio al recibir {crc(l.averageCostCRC)}</p>
       </div>)}
       {record.notes && <p className="break-words whitespace-pre-wrap">{record.notes}</p>}
