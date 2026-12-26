@@ -110,6 +110,13 @@ function Chat() {
     setContext([]);
     composer.current?.focus();
   }
+  function guided(intent) {
+    if (inFlight.current || pending || saving) return;
+    setContext([]);
+    setInput('');
+    setPending({ plan: { intent, items: [{ query: '' }] }, ready: intent === 'draft', guided: true });
+    append({ text: 'Modo guiado · ' + titles[intent] + '. Completá los datos y revisalos antes de confirmar. No se envía nada a Gemini.' });
+  }
   function cancel() {
     if (saving) return;
     setPending(null);
@@ -204,10 +211,20 @@ function Chat() {
     <div ref={end}/>
     {pending ? !pending.ready ? <>
       <ChatMatch plan={plan} onResolved={resolved => { setPending({ plan: resolved, ready: true }); scroll(); }} onCancel={cancel}/>
-      <button className={link} onClick={() => { setPending(null); append({ text: 'Escribí qué querés corregir de la propuesta.' }); }}>Corregir por chat</button>
+      {!pending.guided && <button className={link} onClick={() => { setPending(null); append({ text: 'Escribí qué querés corregir de la propuesta.' }); }}>Corregir por chat</button>}
     </> : plan.intent === 'sale' ? <SaleForm {...formProps}/> :
       plan.intent === 'purchase' ? <ChatPurchase {...formProps}/> :
         <ChatStock plan={plan} onCancel={cancel} onSaved={saved} onBusyChange={setSaving}/> :
+      <>
+      <details className={panel + ' text-sm'} key={thread.length} open={!thread.length || !!thread.at(-1)?.error || remaining === 0}>
+        <summary className="cursor-pointer font-bold text-slate-700">Preparar sin usar Gemini</summary>
+        <p className="mt-2 text-slate-600">Completá los datos paso a paso, incluso si Gemini está desactivado. Cada operación requiere tu confirmación.</p>
+        <div className="grid grid-cols-2 gap-2 mt-3">
+          {[['sale','Registrar venta'], ['purchase','Recibir compra'], ['adjust','Ajustar existencias'], ['draft','Crear borrador']].map(([intent, title]) =>
+            <button className="min-h-11 rounded-xl text-rose-800 bg-rose-50 hover:bg-rose-100 px-2 font-bold disabled:opacity-50"
+              key={intent} disabled={sending} onClick={() => guided(intent)}>{title}</button>)}
+        </div>
+      </details>
       <form onSubmit={send} className={panel + ' space-y-2 shadow-sm'}>
         <textarea ref={composer} maxLength={700} rows={3} required aria-label="Mensaje para Gemini"
           className="resize-y w-full bg-white text-base rounded-lg p-2 focus:ring-2 focus:ring-rose-400 outline-none"
@@ -222,7 +239,8 @@ function Chat() {
         <p className="text-xs leading-relaxed text-slate-500 border-t border-slate-100 pt-2">
           Al enviar, Gemini recibe hasta los últimos cinco mensajes que escribiste y puede generar un costo por uso. Evitá datos personales o bancarios. Elegí el cliente en el formulario.
         </p>
-      </form>}
+      </form>
+      </>}
   </div>;
 }
 
