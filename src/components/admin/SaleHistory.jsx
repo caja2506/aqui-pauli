@@ -77,7 +77,10 @@ function SaleRow({ row, savedCosts, onChange }) {
       className="w-full flex text-left gap-3 px-4 py-3 sm:px-5 items-center hover:bg-slate-50">
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-bold text-slate-900">{name}{row.items.length > 1 && ' +' + (row.items.length - 1)}</p>
-        <p className="text-xs text-slate-600 truncate mt-1">{day(row.date)} · {saleChannels[row.channel]} · {customer}</p>
+        <p className="text-xs text-slate-600 mt-1 break-words">
+          {day(row.date)} · {saleChannels[row.channel]}<span className="hidden sm:inline"> · </span>
+          <span className="block sm:inline mt-0.5 font-medium">{customer}</span>
+        </p>
       </div>
       <div className="text-right text-sm">
         <b className={voided ? 'line-through text-slate-500' : ''}>{formatCRC(row.total)}</b>
@@ -121,7 +124,7 @@ export default function SaleHistory({ rows, costs, onChange }) {
   return <section className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
     <div className="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
       <h2 className="font-bold">Historial</h2>
-      <div className="relative min-w-0 max-w-sm flex-1 basis-48">
+      <div className="relative min-w-0 sm:max-w-sm flex-1 basis-full sm:basis-48 max-sm:order-last">
         <Search size={16} className="absolute left-3 top-3.5 text-slate-400"/>
         <input type="search" aria-label="Buscar en el historial" value={query} onChange={e => setQuery(e.target.value)}
           placeholder="Cliente, producto o código" className={field + ' pl-9!'}/>
