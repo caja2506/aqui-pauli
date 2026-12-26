@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Plus, Trash2, X } from 'lucide-react';
 import { isLegging } from '../../utils/inventory';
-import { createLeggingDraft, adjustStock, saveInventoryView } from '../../services/inventoryService';
+import { sportswearTypes, sportswearType } from '../../utils/sportswear';
+import { createLeggingDraft, adjustStock, saveInventoryView, setProductSubcategory } from '../../services/inventoryService';
 
 const field = 'mt-1 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-2 sm:px-3 h-11 text-base sm:text-sm font-medium outline-none focus:ring-2 focus:ring-rose-500';
 const label = 'block text-sm font-semibold text-slate-700';
@@ -51,6 +52,15 @@ function Form({ title, submitText, onClose, onSubmit, children }) {
   );
 }
 
+function SubcategoryField({ value, onChange, children }) {
+  return <label className={label}>Subcategoría
+    <select className={field} value={value} onChange={onChange} aria-label="Subcategoría">
+      {children}
+      {sportswearTypes.map(type => <option key={type.id} value={type.id}>{type.label}</option>)}
+    </select>
+  </label>;
+}
+
 export function ViewForm({ uid, view, categories, brands, onSaved, onClose }) {
   const [draft, setDraft] = useState(view);
   const bind = key => ({ value: draft[key], onChange: e => setDraft({ ...draft, [key]: e.target.value }) });
@@ -61,12 +71,15 @@ export function ViewForm({ uid, view, categories, brands, onSaved, onClose }) {
     }}>
       <p className="text-sm text-slate-600">Elegí cómo se abre Inventario en tu cuenta. Podés cambiar los filtros en cualquier momento.</p>
       <label className={label}>Mostrar al entrar
-        <select className={field} {...bind('scope')}>
-          <option value="licras">Licras</option>
+        <select className={field} value={draft.scope} onChange={e => setDraft({ ...draft, scope: e.target.value, subcategory: '' })}>
+          <option value="licras">Ropa deportiva</option>
           <option value="all">Todo el inventario</option>
           <optgroup label="Categorías">{categories.map(c => <option key={c.id} value={'cat:' + c.id}>{c.name}</option>)}</optgroup>
         </select>
       </label>
+      {draft.scope === 'licras' && <SubcategoryField {...bind('subcategory')}>
+        <option value="">Todas las subcategorías</option>
+      </SubcategoryField>}
       <InventoryFilters bind={bind} brands={brands} />
       <div className="flex flex-wrap gap-5">
         {[['showPrice', 'Ver precios'], ['showSku', 'Ver SKU']].map(([key, text]) =>
@@ -109,12 +122,14 @@ export function InventoryFilters({ bind, brands }) {
   );
 }
 
-export function LeggingForm({ categories, brands, onSaved, onClose }) {
+export function LeggingForm({ categories, brands, initialSubcategory, onSaved, onClose }) {
   const [name, setName] = useState('');
   const [price, setPrice] = useState('');
   const [image, setImage] = useState('');
   const [brand, setBrand] = useState('');
-  const [category, setCategory] = useState(categories.find(c => isLegging(c.name))?.id || '');
+  const [subcategory, setSubcategory] = useState(initialSubcategory || 'leggings');
+  const leggingCategory = categories.find(c => isLegging(c.name))?.id || '';
+  const [category, setCategory] = useState(subcategory === 'leggings' ? leggingCategory : '');
   const [variants, setVariants] = useState([{ color: '', size: '', stock: '' }]);
   function bind(i, key) {
     return {
@@ -124,13 +139,17 @@ export function LeggingForm({ categories, brands, onSaved, onClose }) {
   }
 
   return (
-    <Form title="Nueva licra" submitText="Guardar borrador" onClose={onClose} onSubmit={async () => {
-      await createLeggingDraft({ name, price, image, brand, category, variants });
-      onSaved(name.trim());
+    <Form title="Nueva prenda" submitText="Guardar borrador" onClose={onClose} onSubmit={async () => {
+      await createLeggingDraft({ name, price, image, brand, category, subcategory, variants });
+      onSaved(name.trim(), subcategory);
     }}>
       <p className="text-sm text-slate-600">Quedará en Inventario y en Productos. Solo aparecerá en la tienda cuando la publiqués.</p>
+      <SubcategoryField value={subcategory} onChange={e => {
+        setSubcategory(e.target.value);
+        if (category === leggingCategory) setCategory('');
+      }}/>
       <label className={label}>Nombre del modelo
-        <input className={field} required maxLength={150} value={name} onChange={e => setName(e.target.value)} placeholder="Ej. Licra cintura alta" />
+        <input className={field} required maxLength={150} value={name} onChange={e => setName(e.target.value)} placeholder="Ej. Power Fit" />
       </label>
       <div>
         <div className="text-sm font-semibold text-slate-700 mb-1">Tallas y cantidades</div>
@@ -166,6 +185,25 @@ export function LeggingForm({ categories, brands, onSaved, onClose }) {
           <input className={field} type="url" placeholder="Opcional" value={image} onChange={e => setImage(e.target.value)}/>
         </label>
       </div>
+    </Form>
+  );
+}
+
+export function SubcategoryForm({ product, categories, onSaved, onClose }) {
+  const [choice, setChoice] = useState(product.inventorySubcategory || '');
+  const automatic = sportswearType({ ...product, inventorySubcategory: '' }, categories);
+  const detected = sportswearTypes.find(t => t.id === automatic)?.label;
+  return (
+    <Form title="Cambiar subcategoría" submitText="Guardar subcategoría" onClose={onClose} onSubmit={async () => {
+      await setProductSubcategory(product, choice);
+      onSaved();
+    }}>
+      <p className="font-bold break-words">{product.name}</p>
+      <SubcategoryField value={choice} onChange={e => setChoice(e.target.value)}>
+        <option value="">Automática · {detected || 'Sin clasificar'}</option>
+        <option value="none">Excluir de ropa deportiva</option>
+      </SubcategoryField>
+      <p className="text-sm text-slate-600">Se aplica a todas las tallas y colores en Inventario y Ventas. Las categorías y la visibilidad en la tienda se mantienen.</p>
     </Form>
   );
 }

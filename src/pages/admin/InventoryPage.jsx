@@ -1,20 +1,22 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowUpRight, Boxes, Check, ChevronDown, Pencil, Plus, Search, Settings2, SlidersHorizontal, X } from 'lucide-react';
+import { ArrowUpRight, Boxes, Check, ChevronDown, Pencil, Plus, Search, Settings2, SlidersHorizontal, Tag, X } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useCollection } from '../../hooks/useCollection';
 import useInventory, { useInventoryView } from '../../hooks/useInventory';
 import usePageTitle from '../../hooks/usePageTitle';
 import { inventoryRows, inventoryView, selectProducts } from '../../utils/inventory';
+import { sportswearTypes, sportswearType } from '../../utils/sportswear';
 import { formatCRC } from '../../utils/formatters';
 import { getVariantPrice } from '../../utils/productPrice';
-import { InventoryFilters, LeggingForm, StockForm, ViewForm } from '../../components/admin/InventoryForm';
+import { InventoryFilters, LeggingForm, StockForm, SubcategoryForm, ViewForm } from '../../components/admin/InventoryForm';
 import LoadError from '../../components/ui/LoadError';
 
 const loading = <p role="status" className="p-8 text-sm font-semibold text-slate-600">Cargando inventario…</p>;
 const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-3 text-sm font-bold transition-colors';
 const secondary = button + ' bg-white border border-slate-200 text-slate-700 hover:bg-slate-100';
 const byName = (a, b) => (a.name || '').localeCompare(b.name, 'es');
+const subcategoryLabels = new Map(sportswearTypes.map(t => [t.id, t.label]));
 
 export default function InventoryPage() {
   usePageTitle('Inventario | Aquí Pauli');
@@ -37,6 +39,7 @@ function Inventory({ uid, saved, products, categories, brands }) {
   const [modal, setModal] = useState(null);
   const [notice, setNotice] = useState('');
   const view = inventoryView(preferences, categories, brands);
+  const categoryById = Object.fromEntries(categories.map(c => [c.id, c]));
   const selected = selectProducts(products, categories, view);
   const data = useInventory(selected);
   const rows = data.variants ? inventoryRows(selected, data.variants, brands, { stock: view.stock, search }) : [];
@@ -48,8 +51,8 @@ function Inventory({ uid, saved, products, categories, brands }) {
   const sum = key => rows.reduce((total, row) => total + (row[key] || 0), 0);
   const filtered = [view.brand, view.visibility, view.stock].filter(Boolean).length;
   const bind = key => ({ value: view[key], onChange: e => setPreferences({ ...view, [key]: e.target.value }) });
-  function clear(scope) {
-    setPreferences({ ...view, scope, brand: '', stock: '', visibility: '' });
+  function clear(scope, subcategory = '') {
+    setPreferences({ ...view, scope, subcategory, brand: '', stock: '', visibility: '' });
     setSearch('');
     setNotice('');
   }
@@ -65,7 +68,7 @@ function Inventory({ uid, saved, products, categories, brands }) {
         <h1 className="text-2xl font-black tracking-tight max-md:hidden">Inventario</h1>
         <div className="flex flex-1 justify-between md:justify-end gap-2">
           <button onClick={() => setModal('settings')} className={secondary}><Settings2 size={17}/> Mi vista</button>
-          <button onClick={() => setModal('new')} className={button + ' text-white bg-rose-600 hover:bg-rose-700'}><Plus size={18}/> Nueva licra</button>
+          <button onClick={() => setModal('new')} className={button + ' text-white bg-rose-600 hover:bg-rose-700'}><Plus size={18}/> Nueva prenda</button>
         </div>
       </div>
       {notice && <div role="status" className="flex items-center gap-2 rounded-xl bg-emerald-50 px-3 py-2 text-emerald-900 text-sm">
@@ -75,9 +78,9 @@ function Inventory({ uid, saved, products, categories, brands }) {
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex gap-1 rounded-xl bg-slate-200/70 p-1">
-            {[['licras', 'Licras'], ['all', 'Todo']].map(([id, text]) =>
+            {[['licras', 'Ropa deportiva'], ['all', 'Todo']].map(([id, text]) =>
               <button key={id} aria-pressed={view.scope === id} onClick={() => clear(id)}
-                className={'rounded-lg px-4 py-2 text-sm font-bold ' + (view.scope === id ? 'bg-white shadow-sm text-rose-700' : 'text-slate-600 hover:text-slate-900')}>{text}</button>
+                className={'rounded-lg px-2 sm:px-4 py-2.5 text-xs sm:text-sm font-bold ' + (view.scope === id ? 'bg-white shadow-sm text-rose-700' : 'text-slate-600 hover:text-slate-900')}>{text}</button>
             )}
           </div>
           <div className="relative min-w-0 flex-1 max-w-64">
@@ -88,7 +91,15 @@ function Inventory({ uid, saved, products, categories, brands }) {
             </select>
             <ChevronDown className="pointer-events-none absolute top-3.5 right-2 size-4 text-slate-500"/>
           </div>
-          <div className="flex w-full gap-2 lg:ml-auto lg:w-auto lg:flex-1 lg:max-w-lg">
+          {view.scope === 'licras' && <div className="relative w-full sm:w-60">
+            <select aria-label="Subcategoría" {...bind('subcategory')}
+              className="w-full appearance-none truncate text-sm font-semibold h-11 rounded-xl border border-slate-200 bg-white pl-3 pr-8">
+              <option value="">Todas las subcategorías</option>
+              {sportswearTypes.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
+            </select>
+            <ChevronDown className="pointer-events-none absolute top-3.5 right-2 size-4 text-slate-500"/>
+          </div>}
+          <div className="flex w-full gap-2 xl:ml-auto xl:w-auto xl:flex-1 xl:max-w-lg">
             <div className="relative flex-1 min-w-0">
               <Search className="absolute left-3 top-3.5 size-4 text-slate-400" />
               <input type="search" aria-label="Buscar por modelo, talla, color o SKU" value={search} onChange={e => setSearch(e.target.value)}
@@ -100,7 +111,7 @@ function Inventory({ uid, saved, products, categories, brands }) {
           </div>
         </div>
         {filters && <div className="rounded-2xl border border-slate-200 bg-white p-4"><InventoryFilters brands={brands} bind={bind}/></div>}
-        {(filtered > 0 || search) && <button className="text-rose-700 text-sm font-semibold inline-flex gap-1 items-center" onClick={() => clear(view.scope)}>
+        {(filtered > 0 || search || view.subcategory) && <button className="text-rose-700 text-sm font-semibold inline-flex gap-1 items-center" onClick={() => clear(view.scope)}>
           <X size={16}/> Limpiar filtros
         </button>}
       </div>
@@ -110,8 +121,8 @@ function Inventory({ uid, saved, products, categories, brands }) {
           <div className="text-center rounded-2xl bg-white p-8 border border-slate-200 space-y-3">
             <Boxes className="mx-auto size-10 text-rose-500"/>
             {view.scope === 'licras' && !filtered && !search ? <>
-              <h2 className="font-bold">Todavía no hay licras</h2>
-              <p className="text-sm text-slate-600">Usá «Nueva licra» para registrar un modelo con sus tallas y colores. También aparecen los modelos con licra o leggings en el nombre o la categoría.</p>
+              <h2 className="font-bold">{view.subcategory ? 'Sin modelos en «' + subcategoryLabels.get(view.subcategory) + '»' : 'Todavía no hay ropa deportiva'}</h2>
+              <p className="text-sm text-slate-600">Usá «Nueva prenda» para agregar un modelo o elegí «Todo» para clasificar uno existente.</p>
             </> : <h2 className="font-semibold">Sin resultados para esta selección</h2>}
             <button className={secondary} onClick={() => clear('all')}>Ver todo el inventario</button>
           </div>
@@ -130,7 +141,9 @@ function Inventory({ uid, saved, products, categories, brands }) {
           </div>
           {rows.some(r => r.kind === 'invalid') && <p role="alert" className="text-sm text-amber-800">Hay cantidades por revisar. Se excluyeron de los totales.</p>}
           <div className="space-y-3">
-            {Array.from(groups, ([product, items]) => <Model key={product.id} product={product} items={items} view={view} onAdjust={setModal}/>)}
+            {Array.from(groups, ([product, items]) => <Model key={product.id} product={product} items={items} view={view}
+              subcategory={subcategoryLabels.get(sportswearType(product, categoryById))}
+              onClassify={() => setModal({ classify: product })} onAdjust={setModal}/>)}
           </div>
         </>}
       {modal === 'settings' && <ViewForm {...shared} uid={uid} view={view} onSaved={draft => {
@@ -139,18 +152,19 @@ function Inventory({ uid, saved, products, categories, brands }) {
         setFilters(false);
         done('Vista inicial guardada en tu cuenta.');
       }}/>}
-      {modal === 'new' && <LeggingForm {...shared} onSaved={name => {
-        clear('licras');
+      {modal === 'new' && <LeggingForm {...shared} initialSubcategory={view.subcategory} onSaved={(name, subcategory) => {
+        clear('licras', subcategory);
         setSearch(name);
         document.getElementById('admin-content')?.scrollTo(0, 0);
         done('Borrador guardado. Podés revisarlo y publicarlo desde Productos.');
       }}/>}
+      {modal?.classify && <SubcategoryForm {...shared} product={modal.classify} onSaved={() => done('Subcategoría guardada en Inventario y Ventas.')}/>}
       {modal?.variant && <StockForm row={modal} onClose={shared.onClose} onSaved={() => done('Existencias actualizadas.')}/>}
     </div>
   );
 }
 
-function Model({ product, items, view, onAdjust }) {
+function Model({ product, items, view, subcategory, onClassify, onAdjust }) {
   const image = product.images?.[0] || items[0].variant?.imageUrl;
   return (
     <article className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
@@ -159,8 +173,14 @@ function Model({ product, items, view, onAdjust }) {
           <div className="size-11 shrink-0 rounded-xl bg-rose-50 grid place-items-center text-rose-600"><Boxes size={21}/></div>}
         <div className="flex-1 min-w-0">
           <h2 className="font-bold text-sm sm:text-base break-words">{product.name}</h2>
-          <p className="text-xs text-slate-500 mt-0.5">{items[0].brand && items[0].brand + ' · '}
-            {!product.active ? <span className="text-amber-800">Sin publicar</span> : product.unlisted ? 'Solo con enlace' : 'Publicado'}</p>
+          <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-500 mt-0.5">
+            <span className="break-words min-w-0">{items[0].brand && items[0].brand + ' · '}
+              {!product.active ? <span className="text-amber-800">Sin publicar</span> : product.unlisted ? 'Solo con enlace' : 'Publicado'}</span>
+            <button aria-label={'Cambiar subcategoría de ' + product.name} onClick={onClassify}
+              className="inline-flex min-w-0 items-center gap-1 rounded-lg bg-rose-50 px-2 py-2 text-rose-700 font-semibold hover:bg-rose-100">
+              <Tag size={13} className="shrink-0"/><span className="break-words min-w-0">{subcategory || 'Clasificar'}</span>
+            </button>
+          </div>
         </div>
         <Link to="/admin/productos" state={{ productId: product.id }}
           className="inline-flex gap-1 items-center text-xs text-rose-700 font-bold py-3 shrink-0 hover:underline" aria-label={'Ver ' + product.name + ' en Productos'}>

@@ -3,8 +3,10 @@ import { getVariantPrice } from '../functions/lib/catalogPrice.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  buildLeggingDraft, validateAdjustment, defaultView, inventoryRows, inventoryView, isLegging, normalize, quantities, selectProducts,
+  buildLeggingDraft, validateAdjustment, defaultView, inventoryRows, inventoryView, isLegging, normalize, quantities, saleGroups, selectProducts,
 } from '../src/utils/inventory.js';
+
+import { sportswearType, sportswearTypes } from '../src/utils/sportswear.js';
 
 const brands = [{ id: 'sol', name: 'Sol' }];
 const categories = [
@@ -150,4 +152,65 @@ test('una variante renombrada se busca por su talla y color actuales', () => {
   assert.equal(matching('Negro').length, 0);
   assert.equal(matching('M').length, 0);
   assert.equal(matching('Rojo L').length, 1);
+});
+
+test('Ventas conserva Ropa deportiva y las subcategorías aunque solo haya decants', () => {
+  const options = saleGroups([], {});
+  assert.equal(options.group, 'licras');
+  assert.deepEqual(options.children, sportswearTypes);
+  const perfumes = [{ name: '212 VIP Rosé · Decant' }, { name: 'Al Haramain Amber Oud Gold' }];
+  assert.deepEqual(selectProducts(perfumes, [], options), []);
+  assert.equal(selectProducts(perfumes, [], saleGroups([], { group: 'all' })).length, 2);
+  assert.equal(saleGroups([], { group: 'cat:eliminada', subcategory: 'cat:otra' }).scope, 'licras');
+});
+
+test('la subcategoría manual prevalece sobre el nombre y se puede quitar o excluir', () => {
+  const named = { name: 'Licra corta', categoryRefs: [{ id: 'licras' }] };
+  assert.equal(sportswearType(named, categories), 'shorts');
+  assert.equal(sportswearType({ ...named, inventorySubcategory: 'conjuntos' }, categories), 'conjuntos');
+  assert.equal(sportswearType({ ...named, inventorySubcategory: 'none' }, categories), '');
+  assert.equal(sportswearType({ ...named, inventorySubcategory: '' }, categories), 'shorts');
+  assert.equal(sportswearType(products[0], categories), 'shorts');
+  assert.equal(sportswearType(products[1], categories), 'leggings');
+  assert.equal(sportswearType({ name: 'Flex', inventoryGroup: 'licras', inventorySubcategory: 'inexistente' }), 'leggings');
+});
+
+test('clasificación por tipo de prenda, acentos y juegos sin confundir perfumería ni tenis', () => {
+  for (const [name, expected] of [
+    ['Conjunto de top y licra', 'conjuntos'], ['Set deportivo de short y top', 'conjuntos'],
+    ['Leggings sin costura', 'leggings'], ['Short de licra', 'shorts'], ['Biker', 'shorts'],
+    ['Camisa manga corta', 'camisetas'], ['Camiseta sin mangas', 'camisetas'], ['Top deportivo', 'tops'],
+    ['Licra 3/4', 'capris'], ['Enterizo', 'enterizos'], ['Falda de tenis', 'faldas'],
+    ['Vestido deportivo', 'vestidos'], ['Jogger', 'joggers'], ['Suéta', 'chaquetas'],
+    ['Bolso en malla', ''], ['Set 212 VIP', ''], ['Top Notes · Decant', ''], ['Tenis deportivos', ''],
+  ]) assert.equal(sportswearType({ name }), expected, name);
+  const perfume = { name: 'Conjunto de regalo', categoryIds: ['hombre'] };
+  assert.equal(sportswearType(perfume, [{ id: 'hombre', parentId: 'p' }, { id: 'p', name: 'Perfumes' }]), '');
+});
+
+test('categorías reales y descendientes, con nombres distintos al filtro de ropa y sin arrastrar filtros', () => {
+  const tree = [...categories, { id: 'sport', name: 'Ropa deportiva' }, { id: 'old', name: 'Oculta', deleted: true }];
+  const view = saleGroups(tree, { group: 'cat:ropa', subcategory: 'cat:cortas' });
+  assert.deepEqual(view.children.map(c => c.id), ['cat:cortas', 'cat:licras']);
+  assert.equal(view.groups.find(g => g.id === 'cat:sport').label, 'Ropa deportiva (tienda)');
+  assert.ok(!view.groups.some(g => g.id === 'cat:old'));
+  assert.deepEqual(selected(view), ['a']);
+  assert.deepEqual(selected(saleGroups(tree, { group: 'cat:tenis', subcategory: 'cat:cortas' })), ['f']);
+  assert.deepEqual(selected(saleGroups(tree, { group: 'licras', subcategory: 'shorts' })), ['a']);
+  const cycle = [{ id: 'a', parentId: 'b' }, { id: 'b', parentId: 'a' }];
+  assert.equal(sportswearType({ name: 'Flex', categoryIds: ['a'] }, cycle), '');
+});
+
+test('las preferencias y los borradores mantienen el tipo de prenda independiente del catálogo web', () => {
+  const form = { name: 'Aura', image: '', price: '', variants: [{ color: 'Azul', size: 'S', stock: '2' }] };
+  for (const { id } of sportswearTypes) {
+    const { product } = buildLeggingDraft({ ...form, subcategory: id });
+    assert.equal(product.inventorySubcategory, id);
+    assert.equal(product.active, false);
+    assert.equal(sportswearType(product), id);
+    assert.equal(inventoryView({ scope: 'licras', subcategory: id }, [], []).subcategory, id);
+  }
+  assert.throws(() => buildLeggingDraft({ ...form, subcategory: 'none' }));
+  assert.equal(inventoryView({ scope: 'all', subcategory: 'conjuntos' }, [], []).subcategory, '');
+  assert.equal(inventoryView({ scope: 'licras', subcategory: 'inexistente' }, [], []).subcategory, '');
 });
