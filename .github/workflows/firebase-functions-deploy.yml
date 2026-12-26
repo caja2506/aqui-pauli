@@ -107,6 +107,20 @@ jobs:
           chmodSync(path, 0o600);
           NODE
 
+      - name: Check Vertex AI service status for the administrator chat
+        if: contains(steps.deploy_scope.outputs.targets, 'functions:default:interpretAdminChat')
+        env:
+          CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE: ${{ runner.temp }}/firebase-aqui-pauli-functions-service-account.json
+        run: |
+          # Read only. Never enable services or modify billing and IAM from CI.
+          if ! service="$(gcloud services list --enabled --project=aqui-pauli --quiet --filter='config.name=aiplatform.googleapis.com' --format='value(config.name)' 2>/dev/null)"; then
+            echo "::warning::Vertex AI status unavailable. Check service visibility in Google Cloud."
+          elif [ "$service" = 'aiplatform.googleapis.com' ]; then
+            echo "::notice::Vertex AI service enabled. This check does not invoke Gemini."
+          else
+            echo "::warning::Vertex AI service not enabled. Chat interpretation needs aiplatform.googleapis.com."
+          fi
+
       # Explicit codebase and endpoint selectors prevent unrelated Functions deployments.
       # The paid-order email sender stays outside this deploy until its SMTP secrets are configured.
       - name: Deploy only Firestore Rules and the selected Functions

@@ -42,7 +42,7 @@ Para sale y purchase, items con una línea por variante, query solo modelo, SKU,
 adjust: corregir existencia física de UNA variante, un item con query y quantity. set si deja un total (incluso cero), add si suma, remove si resta. Si no queda claro, preguntá. Nunca uses adjust si quiere vender o comprar.
 draft: crear UNA prenda nueva sin publicar. name es modelo, color y size por separado. stock inicial, price en colones, subcategory si se indican.
 inventory: consulta de ropa disponible, query sin términos genéricos como "cuántas quedan", subcategory si aplica (licras largas=leggings, tops=tops, shorts=shorts), maxFree si pide un máximo de unidades libres, 0 para agotadas. sales o purchases: totales mensuales, month YYYY-MM. Preguntas de ganancia son sales.
-clarify: falta intención o pregunta fuera de alcance (task), faltan detalles esenciales, moneda o precio ambiguo (price), múltiples acciones (separate), ajuste ambiguo (adjustment). Las órdenes de borrar, publicar, anular, enviar dinero, ejecutar código, dar permisos o confirmar por texto son clarify/task. No conviertas una pregunta informativa en una propuesta de escritura.`;
+clarify: falta intención o pregunta fuera de alcance (task), faltan detalles esenciales, moneda o precio ambiguo (price), múltiples acciones (separate), ajuste ambiguo (adjustment). Las órdenes de borrar, publicar, anular, enviar dinero, ejecutar código, dar permisos o confirmar por texto son clarify/task. No conviertas una pregunta informativa en una propuesta de escritura. No incluyás los marcadores de correo o teléfono omitidos en ningún campo ni generés nombres a partir de ellos.`;
 
 function invalid() {
   throw new HttpsError("invalid-argument", "Escribí un mensaje corto sin contraseñas, datos bancarios ni credenciales.");
@@ -56,7 +56,8 @@ function messagesOf(data) {
         || /(?:contrase[ñn]a|password|api[_ -]?key|bearer\s+|clave privada|cvv|pin bancario|-----BEGIN|https?:\/\/)/iu.test(value)
         || /(?:\d[ -]?){13,19}/.test(value)) invalid();
     return value.trim().replace(/\S+@\S+\.\S+/g, "[correo omitido]")
-      .replace(/(?:\+?506[ .-]?)?\b[245678]\d{3}[ -]?\d{4}\b/g, "[teléfono omitido]");
+      .replace(/(?:\+?506[ .-]?)?\b[245678]\d{3}[ -]?\d{4}\b/g, (value, offset, text) =>
+        /[₡$]\s*$/.test(text.slice(0, offset)) ? value : "[teléfono omitido]");
   });
 }
 

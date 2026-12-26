@@ -117,3 +117,13 @@ test("si se pierde la autorización durante la consulta se descarta la propuesta
   await assert.rejects(h.run({ transport: async () => { await h.set("users_roles/test", { role: "cliente" }); return result(sale); } }),
     { code: "permission-denied" });
 });
+
+test("distingue un importe en colones de un teléfono escrito en el mismo mensaje", async () => {
+  const h = setup();
+  const messages = ["Compré por ₡25000000, teléfono 8888-1234"];
+  await h.run({ request: { auth: { uid: "test" }, data: { messages } } });
+  const payload = JSON.parse(h.sent[0].params.body);
+  const text = JSON.parse(payload.contents[0].parts[0].text).mensajesEnOrden[0];
+  assert.match(text, /₡25000000/);
+  assert.doesNotMatch(text, /8888-1234/);
+});
