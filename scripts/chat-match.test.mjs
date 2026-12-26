@@ -161,3 +161,13 @@ test('el CRM solo se consulta si corresponde, permite omitir cliente y orienta p
   assert.doesNotMatch(ready, blocked);
   assert.match(ready, /elegir el proveedor/);
 });
+
+test('el modo guiado empieza por prendas, permite ampliar la búsqueda y exige elegir una variante', () => {
+  const items = [{ query: '' }];
+  const { selected, all } = chatProducts(products, categories, items);
+  assert.deepEqual(selected.map(p => p.id).sort(), ['dia', 'luz', 'sol']);
+  assert.ok(all.some(p => p.id === 'perfume'));
+  const html = render({ intent: 'sale', items });
+  assert.match(html, /Buscar en todo el inventario/);
+  assert.match(html, blocked);
+});

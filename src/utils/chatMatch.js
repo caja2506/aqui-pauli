@@ -1,4 +1,4 @@
-import { inventoryRows, normalize } from './inventory.js';
+import { inventoryRows, normalize, selectProducts } from './inventory.js';
 import { sportswearType, sportswearTypes } from './sportswear.js';
 
 const categoryIndex = categories => Object.fromEntries(categories.map(c => [c.id, c]));
@@ -8,6 +8,10 @@ const garment = query => /^(?:sku\b|\S+[-_]\S+$)/i.test(query?.trim() || '') ? '
 // acotarlas por prenda cuando todas las consultas tienen categoría conocida.
 export function chatProducts(products, categories, items) {
   const all = products.filter(p => !p.deleted);
+  // En el modo guiado, empezar por la ropa deportiva y permitir ampliar la búsqueda.
+  if (items.length === 1 && items[0].query === '') {
+    return { all, selected: selectProducts(all, categories, { scope: 'licras' }) };
+  }
   const types = new Set(items.map(item => garment(item.query)));
   if (!types.size || types.has('')) return { all, selected: all };
   const byId = categoryIndex(categories);
