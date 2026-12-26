@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
-  LayoutDashboard, Tag, FolderTree, Package, ClipboardList, Boxes, ReceiptText,
+  LayoutDashboard, Tag, FolderTree, Package, ClipboardList, Boxes, ReceiptText, PackagePlus,
   Users, LogOut, Shield, ShoppingBag, ArrowLeft, Menu, X, Truck, Gift,
   Calculator, PanelLeftClose, PanelLeftOpen,
 } from 'lucide-react';
@@ -11,6 +11,7 @@ import { useRole } from '../../contexts/RoleContext';
 const NAV_ITEMS = [
   { to: '/admin', icon: LayoutDashboard, label: 'Dashboard', short: 'Inicio', exact: true },
   { to: '/admin/inventario', icon: Boxes, label: 'Inventario' },
+  { to: '/admin/compras', icon: PackagePlus, label: 'Compras' },
   { to: '/admin/ventas', icon: ReceiptText, label: 'Ventas' },
   { to: '/admin/marcas', icon: Tag, label: 'Marcas' },
   { to: '/admin/categorias', icon: FolderTree, label: 'Categorías' },

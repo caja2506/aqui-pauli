@@ -25,7 +25,7 @@ function asLine({ product, variant, free }) {
   return {
     productId: product.id, variantId: variant.id, productName: product.name,
     variantName: variant.name || Object.values(variant.attributes || {}).join(' / ') || variant.sku || 'Única', free, quantity: '1',
-    price: String(getVariantPrice(product, variant) ?? ''), unitCost: '',
+    price: String(getVariantPrice(product, variant) ?? ''), unitCost: null,
   };
 }
 
@@ -195,8 +195,18 @@ function SaleEditor({ products, categories, contacts, first, initial, onCancel, 
     (phone(newContact.phone) && phone(c.phone) === phone(newContact.phone))
     || (normalize(newContact.email) && normalize(c.email) === normalize(newContact.email)));
   const total = lines.reduce((n, l) => n + Number(l.price) * Number(l.quantity), 0);
-  const complete = lines.length && lines.every(l => l.unitCost !== '');
-  const expense = lines.reduce((n, l) => n + Number(l.unitCost) * Number(l.quantity), 0);
+  const costs = useCollection('admin_inventory_costs');
+  const averages = useMemo(() => new Map(costs.data.map(c => [keyOf(c), c.averageCostCRC])), [costs.data]);
+  const today = costaRicaDate();
+  // null aún admite sugerencia. Si se borra el campo, conservarlo en blanco.
+  function effectiveCost(line) {
+    if (line.unitCost !== null) return line.unitCost;
+    const average = averages.get(keyOf(line));
+    return date === today && !costs.error && Number.isFinite(average) && average >= 0.5
+      ? String(Math.round(average)) : '';
+  }
+  const complete = lines.length && lines.every(l => effectiveCost(l) !== '');
+  const expense = lines.reduce((n, l) => n + Number(effectiveCost(l)) * Number(l.quantity), 0);
 
   function edit(line, key, value) {
     setLines(lines.map(l => l === line ? { ...l, [key]: value } : l));
@@ -217,7 +227,7 @@ function SaleEditor({ products, categories, contacts, first, initial, onCancel, 
         ...(chosen ? { contactId: chosen } : {}), ...(newContact ? { newContact } : {}),
         items: lines.map(l => ({
           productId: l.productId, variantId: l.variantId, quantity: Number(l.quantity), price: Number(l.price),
-          unitCost: l.unitCost === '' ? null : Number(l.unitCost),
+          unitCost: effectiveCost(l) === '' ? null : Number(effectiveCost(l)),
         })),
       });
       onSaved(result, date);
@@ -263,8 +273,10 @@ function SaleEditor({ products, categories, contacts, first, initial, onCancel, 
           <div className="grid grid-cols-[0.8fr_1.3fr_1.3fr] items-end gap-2 sm:gap-4">
             <label className={label}>Cantidad<input className={field} type="number" inputMode="numeric" required min="1" max={Math.min(line.free,9999)} step="1" value={line.quantity} onChange={e => edit(line, 'quantity', e.target.value)}/></label>
             <label className={label}>Precio unit. (₡)<input className={field} type="number" inputMode="numeric" required min="1" max="1000000000" step="1" value={line.price} onChange={e => edit(line, 'price', e.target.value)}/></label>
-            <label className={label}>Costo unit. (₡)<input className={field} type="number" inputMode="numeric" placeholder="Opcional" min="0" max="1000000000" step="1" value={line.unitCost} onChange={e => edit(line, 'unitCost', e.target.value)}/></label>
+            <label className={label}>Costo unit. (₡)<input className={field} type="number" inputMode="numeric" placeholder="Opcional" min="0" max="1000000000" step="1" value={effectiveCost(line)} onChange={e => edit(line, 'unitCost', e.target.value)}/></label>
           </div>
+          {line.unitCost === null && effectiveCost(line) !== '' &&
+            <p className="text-xs text-slate-600 mt-2">Costo promedio sugerido, redondeado al colón. Podés cambiarlo.</p>}
         </div>)}
         {(picking || !lines.length) ? <StockPicker filter={filter} setFilter={setFilter} products={products} categories={categories} lines={lines}
           onAdd={line => { setLines([...lines, line]); setPicking(false); setError(''); }} onClose={() => setPicking(false)}/> :
