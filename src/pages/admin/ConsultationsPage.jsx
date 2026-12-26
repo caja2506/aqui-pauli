@@ -134,7 +134,10 @@ export default function ConsultationsPage() {
   }
 
   return <div className="mx-auto max-w-4xl space-y-4">
-    <h1 className="font-black text-2xl tracking-tight">Consultas</h1>
+    <div className="flex items-center justify-between gap-2 flex-wrap">
+      <h1 className="font-black text-2xl tracking-tight">Consultas</h1>
+      <Link to="/admin/asistente" className="inline-flex items-center gap-1 min-h-11 text-sm font-bold text-rose-700">Abrir asistente<ArrowRight size={16}/></Link>
+    </div>
     <form onSubmit={consult} onKeyDown={e => {
       if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault();
     }}>

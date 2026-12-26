@@ -48,6 +48,33 @@ export function adjustStock(row, next) {
   return runTransaction(db, async tx => {
     const product = await tx.get(parent);
     const variant = await tx.get(option);
-    tx.update(option, validateAdjustment(row, product.data(), variant.data(), next));
+    const change = validateAdjustment(row, product.data(), variant.data(), next);
+    if (product.data().name !== row.product.name || variant.data().sku !== row.variant.sku
+        || (variant.data().supplyType ?? product.data().supplyType ?? 'stock_propio') !== 'stock_propio') {
+      throw new Error('La variante cambió. Volvé a revisar el inventario.');
+    }
+    tx.update(option, change);
+  });
+}
+
+// Conservar las referencias hasta resolver el envío. Al reintentar después
+// de una pérdida de conexión, nunca reemplazar un borrador ya registrado.
+export function chatDraftRefs() {
+  const product = doc(collection(db, 'products'));
+  return { product, variant: doc(collection(product, 'variants')) };
+}
+
+export async function saveChatDraft(refs, data) {
+  const { product, variants: [variant] } = buildLeggingDraft(data);
+  const now = new Date().toISOString();
+  return runTransaction(db, async tx => {
+    const [oldProduct, oldVariant] = await Promise.all([tx.get(refs.product), tx.get(refs.variant)]);
+    if (oldProduct.exists() || oldVariant.exists()) {
+      throw new Error('Esta solicitud ya se procesó. Revisá la prenda en Inventario.');
+    }
+    tx.set(refs.product, {
+      ...product, slug: slugify(product.name), createdAt: now, updatedAt: now, brandRef: null, categoryRefs: [],
+    });
+    tx.set(refs.variant, { ...variant, sku: 'LIC-' + refs.variant.id.slice(0, 10).toUpperCase() });
   });
 }
