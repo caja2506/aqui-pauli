@@ -273,6 +273,7 @@ service cloud.firestore {
       allow read: if isAdmin();
       allow write: if false; // Importación validada y atómica por callable.
     }
+    match /admin_chat_usage/{id} { allow read, write: if false; }
     match /admin_pricing_requests/{uid} { allow read, write: if false; }
 
     // --- Configuración (lectura pública, escritura admin) ---

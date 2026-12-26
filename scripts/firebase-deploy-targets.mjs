@@ -9,7 +9,7 @@ const existingFunctions = [
   'createOrderWithReservation', 'deleteOrder', 'manageCashOnDeliveryOrder', 'submitPaymentProof', 'approvePaymentManually',
   'quoteCartDelivery', 'validateDiscountCode', 'generateDiscountBatch', 'releaseOrderDiscount',
   'paypalCreateOrder', 'paypalCaptureOrder', 'paypalGetQuote', 'cleanExpiredReservations',
-  'manageAdminSale', 'manageAdminPurchase',
+  'manageAdminSale', 'manageAdminPurchase', 'interpretAdminChat',
   'importSupplierCatalog', 'lookupExternalPrice', 'getPricingExchangeRate',
 ];
 const giveawayFiles = new Set([
@@ -38,6 +38,17 @@ function withoutGiveawayExport(source) {
 export function firebaseDeployTargets(changedPaths, indexBefore = '', indexAfter = '') {
   const catalogFiles = ['functions/lib/catalogId.mjs', 'functions/lib/metaFeed.js', 'functions/test/metaFeed.test.js'];
   const backendPaths = changedPaths.filter(path => path.startsWith('functions/') || path === 'firestore.rules');
+  const chatFiles = ['functions/adminChat.js', 'functions/lib/adminChat.js', 'functions/test/adminChat.test.js'];
+  const chatSales = ['functions/lib/adminSales.js', 'functions/test/adminSales.test.js'];
+  const withoutChat = s => s.replace(/^  \.\.\.require\("\.\/adminChat"\),\r?\n/gm, '');
+  const isolatedChat = !changedPaths.includes('functions/index.js')
+    || (indexBefore && indexAfter && withoutChat(indexBefore) === withoutChat(indexAfter));
+  if (isolatedChat && backendPaths.some(path => chatFiles.includes(path))
+      && backendPaths.every(path => [...chatFiles, ...chatSales, 'firestore.rules', 'functions/index.js',
+        'functions/test/firestore-payments.emulator.test.js'].includes(path))) {
+    return [backendPaths.includes('firestore.rules') && 'firestore:rules', 'functions:default:interpretAdminChat',
+      backendPaths.some(path => chatSales.includes(path)) && 'functions:default:manageAdminSale'].filter(Boolean).join(',');
+  }
   const purchaseFiles = ['functions/adminPurchases.js', 'functions/lib/adminPurchases.js',
     'functions/lib/purchaseMath.mjs', 'functions/test/adminPurchases.test.js', 'functions/test/purchaseMath.test.js'];
   const withoutPurchases = s => s.replace(/^  \.\.\.require\("\.\/adminPurchases"\),\r?\n/gm, '');

@@ -122,3 +122,14 @@ test('compras aisladas solo publican su callable y las reglas privadas', () => {
   assert.ok(firebaseDeployTargets(files.concat('functions/paypal.js'), previous, next).includes('functions:default:paypalCaptureOrder'));
   assert.ok(firebaseDeployTargets([]).includes('functions:default:manageAdminPurchase'));
 });
+
+test('el intérprete del chat solo publica sus cambios y los controles de venta asociados', () => {
+  const previous = 'module.exports = {\n  ...require("./adminPurchases"),\n};\n';
+  const next = previous.replace('};', '  ...require("./adminChat"),\n};');
+  const paths = ['functions/index.js', 'functions/adminChat.js', 'functions/lib/adminChat.js', 'functions/test/adminChat.test.js',
+    'functions/lib/adminSales.js', 'functions/test/adminSales.test.js', 'functions/test/firestore-payments.emulator.test.js', 'firestore.rules'];
+  assert.equal(firebaseDeployTargets(paths, previous, next), 'firestore:rules,functions:default:interpretAdminChat,functions:default:manageAdminSale');
+  assert.equal(firebaseDeployTargets(['functions/lib/adminChat.js']), 'functions:default:interpretAdminChat');
+  assert.ok(firebaseDeployTargets(paths, previous, next + 'other();').includes('functions:default:manageAdminPurchase'));
+  assert.ok(firebaseDeployTargets([]).includes('functions:default:interpretAdminChat'));
+});

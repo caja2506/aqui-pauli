@@ -56,7 +56,12 @@ function inputForSale(data, today) {
     const key = productId + "/" + variantId;
     if (seen.has(key)) invalid("Agrupá las unidades de cada variante en una sola línea.");
     seen.add(key);
-    return { productId, variantId, quantity, price, unitCost };
+    const { expectedStock, expectedReserved } = item;
+    const reviewed = expectedStock !== undefined || expectedReserved !== undefined;
+    if (reviewed && (!whole(expectedStock, 0, Number.MAX_SAFE_INTEGER) || !whole(expectedReserved, 0, expectedStock))) {
+      invalid("Revisá las cantidades de la vista previa.");
+    }
+    return { productId, variantId, quantity, price, unitCost, ...(reviewed ? { expectedStock, expectedReserved } : {}) };
   });
   const total = lines.reduce((sum, line) => sum + line.quantity * line.price, 0);
   if (!Number.isSafeInteger(total * 100)) invalid("El total es demasiado grande.");
@@ -157,6 +162,9 @@ async function stockChange(db, tx, line, voiding) {
   if (!Number.isSafeInteger(stock) || stock < 0 || !Number.isSafeInteger(reservedStock)
       || reservedStock < 0 || reservedStock > stock || !Number.isSafeInteger(after)) {
     conflict("Revisá las existencias y reservas de la variante.");
+  }
+  if (!voiding && line.expectedStock !== undefined && (line.expectedStock !== stock || line.expectedReserved !== reservedStock)) {
+    conflict("Las existencias o las reservas cambiaron. Volvé a revisar la venta.");
   }
   if (after < reservedStock) conflict("No hay suficientes unidades libres. Revisá el inventario.");
   return { ref, after, item: { ...line, productName: String(product.name || "").slice(0, 300),

@@ -163,3 +163,21 @@ test("anular en otro orden no resucita la fecha de una venta anulada ni desplaza
   await h.run({ ...cancel, saleId: "Z".repeat(20) });
   assert.equal(h.get(customer).lastOrderDate, "2026-12-24T16:00:00.000Z");
 });
+
+test("venta revisada en el chat exige el mismo saldo y reservas incluso si todavía alcanza", async () => {
+  const reviewed = { ...line, expectedStock: 5, expectedReserved: 2 };
+  for (const patch of [{ expectedStock: 6 }, { expectedReserved: 1 }, { expectedReserved: undefined }]) {
+    const h = setup();
+    const before = structuredClone(h.store);
+    await assert.rejects(h.run({ ...sale, items: [{ ...reviewed, ...patch }] }), {
+      code: patch.expectedReserved === undefined && "expectedReserved" in patch ? "invalid-argument" : "failed-precondition",
+    });
+    assert.deepEqual(h.store, before);
+  }
+  const h = setup();
+  const first = await h.run({ ...sale, items: [reviewed] });
+  assert.deepEqual(await h.run({ ...sale, items: [reviewed] }), first);
+  assert.equal(h.get(variant).stock, 3);
+  await h.run(cancel);
+  assert.equal(h.get(variant).stock, 5);
+});
