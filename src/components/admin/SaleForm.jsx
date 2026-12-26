@@ -1,8 +1,8 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Check, ChevronDown, Plus, Search, Trash2, X } from 'lucide-react';
 import { useCollection } from '../../hooks/useCollection';
 import useInventory from '../../hooks/useInventory';
-import { inventoryRows, normalize, selectProducts } from '../../utils/inventory';
+import { inventoryRows, matchesInventorySearch, normalize, saleGroups, selectProducts } from '../../utils/inventory';
 import { costaRicaDate } from '../../utils/sales';
 import { saleChannels, salePayments } from '../../utils/saleOptions';
 import { getVariantPrice } from '../../utils/productPrice';
@@ -13,6 +13,7 @@ const panel = 'rounded-2xl border border-slate-200 bg-white p-4 sm:p-5';
 const field = 'block w-full min-w-0 max-w-full h-11 px-2.5 sm:px-3 mt-1 rounded-xl border border-slate-200 bg-white text-base sm:text-sm font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-rose-500';
 const label = 'block min-w-0 text-xs font-semibold text-slate-600';
 const link = 'inline-flex gap-1.5 items-center min-h-10 rounded-lg text-sm font-bold text-rose-700 hover:underline';
+const freeCount = n => n === 1 ? '1 libre' : n + ' libres';
 const keyOf = item => item.productId + '/' + item.variantId;
 const phone = value => {
   const numbers = String(value || '').replace(/\D/g, '');
@@ -28,31 +29,62 @@ function asLine({ product, variant, free }) {
   };
 }
 
-function StockPicker({ products, categories, lines, onAdd, onClose }) {
+function StockPicker({ products, categories, filter, setFilter, lines, onAdd, onClose }) {
   const [query, setQuery] = useState('');
-  const [all, setAll] = useState(false);
+  const [model, setModel] = useState('');
   const [limit, setLimit] = useState(6);
-  const leggings = selectProducts(products, categories, { scope: 'licras' });
-  const showAll = all || !leggings.length;
-  const selected = showAll ? selectProducts(products, categories, { scope: 'all' }) : leggings;
+  const { groups, group, children, subcategory, selected } = useMemo(() => {
+    const view = saleGroups(categories, filter);
+    return { ...view, selected: selectProducts(products, categories, view) };
+  }, [products, categories, filter]);
   const data = useInventory(selected);
-  const choices = data.variants ? inventoryRows(selected, data.variants, [], { search: query, stock: 'free' })
+  const available = useMemo(() => data.variants ? inventoryRows(selected, data.variants, [], { stock: 'free' })
     .filter(row => (row.variant.supplyType ?? row.product.supplyType ?? 'stock_propio') === 'stock_propio')
-    .filter(row => !lines.some(line => line.productId === row.product.id && line.variantId === row.variant.id)) : [];
+    .filter(row => !lines.some(line => line.productId === row.product.id && line.variantId === row.variant.id)) : [], [selected, data.variants, lines]);
+  const models = useMemo(() => [...new Set(available.map(row => row.product))], [available]);
+  const modelId = models.some(p => p.id === model) ? model : '';
+  const choices = available.filter(row => (!modelId || row.product.id === modelId) && matchesInventorySearch(row, query));
 
+  function change(nextGroup, nextSubcategory = '') {
+    setFilter({ group: nextGroup, subcategory: nextSubcategory });
+    setModel('');
+    setQuery('');
+    setLimit(6);
+  }
+
+  const selectClass = field + ' text-sm! px-2! truncate';
   return <div className="space-y-2">
+    <div className={'grid gap-2 min-[360px]:grid-cols-2 ' + (children.length ? 'sm:grid-cols-3' : '')}>
+      <label className={label}>Categoría
+        <select aria-label="Grupo de inventario" className={selectClass} value={group} onChange={e => change(e.target.value)}>
+          {groups.map(g => <option key={g.id} value={g.id}>{g.label}</option>)}
+        </select>
+      </label>
+      {children.length > 0 && <label className={label}>Subcategoría
+        <select aria-label="Subcategoría" className={selectClass} value={subcategory} onChange={e => change(group, e.target.value)}>
+          <option value="">Todas</option>
+          {children.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}
+        </select>
+      </label>}
+      <label className={label + (children.length ? ' min-[360px]:col-span-2 sm:col-span-1' : '')}>Producto
+        <select className={selectClass} aria-label="Producto" value={modelId} disabled={!models.length}
+          onChange={e => { setModel(e.target.value); setLimit(6); }}>
+          <option value="">{data.loading ? 'Cargando…' : 'Todos los modelos (' + models.length + ')'}</option>
+          {models.map(p => <option value={p.id} key={p.id}>{p.name}</option>)}
+        </select>
+      </label>
+    </div>
     <div className="flex items-center gap-2">
       <div className="relative flex-1 min-w-0">
         <Search size={16} className="absolute left-3 top-4 text-slate-400"/>
-        <input aria-label="Buscar en inventario" type="search" className={field + ' pl-9!'} placeholder="Modelo, talla o SKU"
+        <input aria-label="Buscar en inventario" type="search" className={field + ' pl-9!'} placeholder="Talla, color, SKU o modelo"
           value={query} onChange={e => { setQuery(e.target.value); setLimit(6); }}/>
       </div>
-      {leggings.length > 0 && <select aria-label="Grupo de inventario" value={showAll ? 'all' : 'licras'} className={field + ' w-25!'}
-        onChange={e => { setAll(e.target.value === 'all'); setLimit(6); }}>
-        <option value="licras">Licras</option><option value="all">Todo</option>
-      </select>}
       {lines.length > 0 && <button type="button" aria-label="Cerrar buscador" onClick={onClose} className="p-2"><X size={18}/></button>}
     </div>
+    {(query || modelId || subcategory) && <button type="button" className={link} onClick={() => change(group)}>
+      <X size={15}/> Limpiar filtros
+    </button>}
     {data.error ? <button type="button" className={link} onClick={data.retry}>No se cargaron las existencias. Reintentar</button> :
       data.loading ? <p className="text-sm py-3" role="status">Buscando existencias…</p> :
       <div className="divide-y divide-slate-100">
@@ -61,12 +93,17 @@ function StockPicker({ products, categories, lines, onAdd, onClose }) {
             className="flex w-full items-center gap-3 py-3 px-1 text-left hover:bg-rose-50">
             <span className="min-w-0 flex-1">
               <span className="block text-sm font-bold break-words">{product.name}</span>
-              <span className="block text-xs text-slate-600 break-words">{variant.name || Object.values(variant.attributes || {}).join(' / ') || variant.sku || 'Única'} · {free} libres{!product.active && ' · Sin publicar'}</span>
+              <span className="block text-xs text-slate-600 break-words">{variant.name || Object.values(variant.attributes || {}).join(' / ') || variant.sku || 'Única'} · {freeCount(free)}{!product.active && ' · Sin publicar'}</span>
             </span>
             <span className="text-xs font-semibold">{getVariantPrice(product, variant) ? formatCRC(getVariantPrice(product, variant)) : 'Sin precio'}</span>
             <Plus size={18} className="text-rose-700"/>
           </button>)}
-        {!choices.length && <p className="text-sm py-3 text-slate-600">No hay más variantes con unidades libres para esta búsqueda.</p>}
+        {!choices.length && <div className="text-sm py-3 text-slate-600" role="status">
+          <p>{query || modelId ? 'Sin resultados. Probá con otro modelo, talla o color.' :
+            'No hay unidades libres para agregar en esta selección.'}</p>
+          {group === 'licras' && !subcategory && !query && !modelId
+            ? <p className="mt-1">Podés agregar prendas en Inventario o cambiar la categoría.</p> : null}
+        </div>}
         {choices.length > limit && <button type="button" className={link} onClick={() => setLimit(limit + 10)}>Ver más opciones</button>}
       </div>}
   </div>;
@@ -150,6 +187,7 @@ function SaleEditor({ products, categories, contacts, first, initial, onCancel, 
   const [notes, setNotes] = useState('');
   const [lines, setLines] = useState(() => first ? [first] : []);
   const [picking, setPicking] = useState(!first);
+  const [filter, setFilter] = useState({ group: 'licras', subcategory: '' });
   const [error, setError] = useState(initial.productId && !first ? 'La variante elegida ya no tiene unidades libres.' : '');
   const [saving, setSaving] = useState(false);
   const inFlight = useRef(false);
@@ -218,7 +256,7 @@ function SaleEditor({ products, categories, contacts, first, initial, onCancel, 
         {lines.map(line => <div key={keyOf(line)} className="border-b border-slate-100 py-3">
           <div className="flex items-center justify-between gap-2 mb-3">
             <div><div className="font-bold text-sm break-words">{line.productName}</div>
-              <div className="text-xs text-slate-600">{line.variantName} · {line.free} libres al agregar</div></div>
+              <div className="text-xs text-slate-600">{line.variantName} · {freeCount(line.free)} al agregar</div></div>
             <button type="button" aria-label={'Quitar ' + line.productName + ' ' + line.variantName}
               className="p-2 text-slate-500 rounded-xl hover:bg-red-50 hover:text-red-700" onClick={() => setLines(lines.filter(l => l !== line))}><Trash2 size={17}/></button>
           </div>
@@ -228,7 +266,7 @@ function SaleEditor({ products, categories, contacts, first, initial, onCancel, 
             <label className={label}>Costo unit. (₡)<input className={field} type="number" inputMode="numeric" placeholder="Opcional" min="0" max="1000000000" step="1" value={line.unitCost} onChange={e => edit(line, 'unitCost', e.target.value)}/></label>
           </div>
         </div>)}
-        {(picking || !lines.length) ? <StockPicker products={products} categories={categories} lines={lines}
+        {(picking || !lines.length) ? <StockPicker filter={filter} setFilter={setFilter} products={products} categories={categories} lines={lines}
           onAdd={line => { setLines([...lines, line]); setPicking(false); setError(''); }} onClose={() => setPicking(false)}/> :
           lines.length < 50 && <button className={link + ' mt-1'} type="button" onClick={() => setPicking(true)}><Plus size={16}/> Agregar otro producto</button>}
       </div>

@@ -1,14 +1,27 @@
 import { collection, doc, runTransaction, updateDoc, writeBatch } from 'firebase/firestore';
 import { db } from '../firebase';
+import { validSportswearType } from '../utils/sportswear';
 import { slugify } from '../utils/formatters';
 import { buildLeggingDraft, validateAdjustment } from '../utils/inventory';
 
 // Solo guardar las opciones de vista,
 // nunca las búsquedas, el inventario ni los permisos del administrador.
 export function saveInventoryView(uid, view) {
-  const { scope, brand, visibility, stock, showPrice, showSku } = view;
+  const { scope, subcategory = '', brand, visibility, stock, showPrice, showSku } = view;
   return updateDoc(doc(db, 'users_roles', uid), {
-    inventoryView: { scope, brand, visibility, stock, showPrice, showSku },
+    inventoryView: { scope, subcategory, brand, visibility, stock, showPrice, showSku },
+  });
+}
+
+export function setProductSubcategory(product, id) {
+  if (id !== '' && id !== 'none' && !validSportswearType(id)) throw new Error('Revisá la subcategoría.');
+  const ref = doc(db, 'products', product.id);
+  return runTransaction(db, async tx => {
+    const current = (await tx.get(ref)).data();
+    if (!current || current.deleted || current.inventorySubcategory !== product.inventorySubcategory) {
+      throw new Error('El producto cambió. Cerrá esta ventana y revisá el modelo.');
+    }
+    tx.update(ref, { inventorySubcategory: id });
   });
 }
 

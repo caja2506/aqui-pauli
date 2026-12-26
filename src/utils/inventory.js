@@ -1,16 +1,16 @@
 import { matchesCategory } from './storeCategories.js';
-
-export const normalize = value => String(value ?? '').normalize('NFD')
-  .replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+import { normalize, sportswearType, sportswearTypes, validSportswearType } from './sportswear.js';
+export { normalize, isLegging } from './sportswear.js';
 
 export const defaultView = {
-  scope: 'licras', brand: '', visibility: '', stock: '', showPrice: true, showSku: true,
+  scope: 'licras', subcategory: '', brand: '', visibility: '', stock: '', showPrice: true, showSku: true,
 };
 
 export function inventoryView(saved, categories, brands) {
   const result = { ...defaultView };
   if (!saved) return result;
   if (saved.scope === 'all' || categories.some(c => 'cat:' + c.id === saved.scope)) result.scope = saved.scope;
+  if (result.scope === 'licras' && validSportswearType(saved.subcategory)) result.subcategory = saved.subcategory;
   if (brands.some(b => b.id === saved.brand)) result.brand = saved.brand;
   if (['published', 'hidden'].includes(saved.visibility)) result.visibility = saved.visibility;
   if (['free', 'empty', 'reserved', 'order', 'missing'].includes(saved.stock)) result.stock = saved.stock;
@@ -20,23 +20,41 @@ export function inventoryView(saved, categories, brands) {
   return result;
 }
 
-export function isLegging(name) {
-  return /\b(l[yi]cras?|legg?ings?)\b/.test(normalize(name));
+// Mantener la opción de ropa incluso si todavía no se ha creado ninguna prenda.
+// Las demás opciones respetan el árbol de categorías que ya utiliza la tienda.
+export function saleGroups(categories, filter) {
+  const tree = categories.filter(c => c.name && !c.deleted).sort((a, b) => a.name.localeCompare(b.name, 'es'));
+  const byId = Object.fromEntries(tree.map(c => [c.id, c]));
+  const parent = c => c.parentId?.id || c.parentId;
+  const option = c => ({
+    id: 'cat:' + c.id,
+    label: ['ropa deportiva', 'todo el inventario'].includes(normalize(c.name)) ? c.name + ' (tienda)' : c.name,
+  });
+  const roots = tree.filter(c => !byId[parent(c)]).map(option);
+  const groups = [{ id: 'licras', label: 'Ropa deportiva' }, { id: 'all', label: 'Todo el inventario' }, ...roots];
+  const group = groups.some(g => g.id === filter.group) ? filter.group : 'licras';
+  let children = [];
+  if (group === 'licras') children = sportswearTypes;
+  else if (group.startsWith('cat:')) {
+    children = tree.filter(c => matchesCategory({ categoryRefs: [parent(c)] }, group.slice(4), byId)).map(option);
+  }
+  const subcategory = children.some(c => c.id === filter.subcategory) ? filter.subcategory : '';
+  const scope = group === 'licras' ? group : subcategory || group;
+  return { groups, group, children, subcategory, scope };
 }
 
 export function selectProducts(products, categories, view) {
   const byId = Object.fromEntries(categories.map(c => [c.id, c]));
-  const leggings = categories.filter(c => isLegging(c.name) || isLegging(c.slug));
   return products.filter(p => {
     if (p.deleted) return false;
     if (view.brand && (p.brandRef?.id ?? p.brandId) !== view.brand) return false;
     if (view.visibility && (p.active && !p.unlisted ? 'published' : 'hidden') !== view.visibility) return false;
     if (view.scope === 'all') return true;
-    const product = { categoryRefs: [...(p.categoryRefs || []), ...(p.categoryIds || [])] };
     if (view.scope === 'licras') {
-      return p.inventoryGroup === 'licras' || isLegging(p.name)
-        || leggings.some(c => matchesCategory(product, c.id, byId));
+      const type = sportswearType(p, byId);
+      return type && (!view.subcategory || type === view.subcategory);
     }
+    const product = { categoryRefs: [...(p.categoryRefs || []), ...(p.categoryIds || [])] };
     return matchesCategory(product, view.scope.slice(4), byId);
   }).sort((a, b) => (a.name || '').localeCompare(b.name, 'es', { numeric: true }));
 }
@@ -54,8 +72,16 @@ export function quantities(product, variant) {
   return { kind: physical > reserved ? 'free' : 'empty', physical, reserved, free: physical - reserved };
 }
 
-export function inventoryRows(products, variants, brands, { stock, search = '' }) {
+export function matchesInventorySearch({ product, brand, variant }, search) {
+  if (!search) return true;
   const terms = normalize(search).split(/\s+/).filter(Boolean);
+  const details = [product.name, brand, variant?.name, variant?.sku, ...Object.values(variant?.attributes || {})];
+  const text = normalize(details.join(' '));
+  const words = text.split(/[^a-z0-9]+/);
+  return terms.every(t => /^(?:.|x+[sl]|[2-9]xl)$/.test(t) ? words.includes(t) : text.includes(t));
+}
+
+export function inventoryRows(products, variants, brands, { stock, search = '' }) {
   const names = new Map(brands.map(b => [b.id, b.name]));
   return products.flatMap(product => {
     const brand = names.get(product.brandRef?.id ?? product.brandId);
@@ -64,16 +90,14 @@ export function inventoryRows(products, variants, brands, { stock, search = '' }
     return rows.flatMap(variant => {
       const counts = quantities(product, variant);
       if (stock && !(stock === 'reserved' ? counts.reserved > 0 : counts.kind === stock)) return [];
-      const details = [product.name, brand, variant?.name, variant?.sku, ...Object.values(variant?.attributes || {})];
-      const text = normalize(details.join(' '));
-      const words = text.split(/[^a-z0-9]+/);
-      if (!terms.every(t => /^(?:.|x+[sl]|[2-9]xl)$/.test(t) ? words.includes(t) : text.includes(t))) return [];
+      if (!matchesInventorySearch({ product, brand, variant }, search)) return [];
       return [{ product, brand, variant, ...counts }];
     });
   });
 }
 
-export function buildLeggingDraft({ name, price, image, variants }) {
+export function buildLeggingDraft({ name, price, image, variants, subcategory = 'leggings' }) {
+  if (!validSportswearType(subcategory)) throw new Error('Elegí una subcategoría de ropa deportiva.');
   const basePrice = Number(price);
   if (!name.trim() || !variants.length) throw new Error('Ingresá el modelo y al menos una talla.');
   if (price !== '' && (!Number.isSafeInteger(basePrice) || basePrice < 1000)) {
@@ -99,7 +123,7 @@ export function buildLeggingDraft({ name, price, image, variants }) {
   return {
     product: {
       name: name.trim(), description: '', basePrice, images: image.trim() ? [image.trim()] : [],
-      active: false, deleted: false, inventoryGroup: 'licras',
+      active: false, deleted: false, inventoryGroup: 'licras', inventorySubcategory: subcategory,
     },
     variants: options,
   };
