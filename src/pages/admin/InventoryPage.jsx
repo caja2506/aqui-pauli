@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowUpRight, Boxes, Check, ChevronDown, Pencil, Plus, Search, Settings2, SlidersHorizontal, Tag, X } from 'lucide-react';
+import { ArrowUpRight, Boxes, Check, ChevronDown, PackagePlus, Pencil, Plus, Search, Settings2, SlidersHorizontal, Tag, X } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useCollection } from '../../hooks/useCollection';
 import useInventory, { useInventoryView } from '../../hooks/useInventory';
@@ -202,8 +202,8 @@ function Model({ product, items, view, subcategory, onClassify, onAdjust }) {
                 {variant?.commercialStatus === 'agotado' && <span>Marcada como agotada</span>}
               </div>
             </div>
-            {physical != null ? <div className="flex gap-1 sm:gap-2 items-center justify-between w-full sm:w-auto">
-              <div className="flex flex-1 sm:flex-none items-center gap-1 sm:gap-4">
+            {physical != null ? <div className="flex flex-wrap gap-1 sm:gap-2 items-center justify-between w-full sm:w-auto">
+              <div className="flex flex-1 min-w-40 sm:flex-none items-center gap-1 sm:gap-4">
                 {[['Físicas', physical], ['Reservadas', reserved], ['Libres', free]].map(([text, value]) =>
                   <div key={text} className={'text-center flex-1 sm:min-w-20 rounded-lg sm:px-1 py-1 ' +
                     (text !== 'Libres' ? 'text-slate-600' : free ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-900')}>
@@ -211,9 +211,15 @@ function Model({ product, items, view, subcategory, onClassify, onAdjust }) {
                   </div>
                 )}
               </div>
+              {(variant.supplyType ?? product.supplyType ?? 'stock_propio') === 'stock_propio' &&
+                <Link to="/admin/compras" state={{ newPurchase: true, productId: product.id, variantId: variant.id }}
+                  title="Registrar compra" aria-label={'Comprar ' + product.name + ' ' + label}
+                  className="inline-flex items-center justify-center gap-1 text-rose-700 bg-rose-50 hover:bg-rose-100 text-xs font-bold h-11 px-3 rounded-xl">
+                  <PackagePlus size={16}/><span className="max-lg:sr-only">Comprar</span>
+                </Link>}
               {free > 0 && (variant.supplyType ?? product.supplyType ?? 'stock_propio') === 'stock_propio' && <Link to="/admin/ventas" state={{ newSale: true, productId: product.id, variantId: variant.id }}
                 aria-label={'Vender ' + product.name + ' ' + label}
-                className="inline-flex items-center justify-center bg-rose-600 text-white hover:bg-rose-700 text-xs font-bold rounded-xl h-11 px-2 sm:px-3 sm:ml-4">
+                className="inline-flex items-center justify-center bg-rose-600 text-white hover:bg-rose-700 text-xs font-bold rounded-xl h-11 px-2 sm:px-3">
                 Vender
               </Link>}
               <button title="Ajustar existencias" aria-label={'Ajustar ' + product.name + ' ' + label} onClick={() => onAdjust(row)}
