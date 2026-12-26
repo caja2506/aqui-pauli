@@ -27,3 +27,32 @@ test('no acepta montos vacíos, cantidades fraccionarias ni dólares sin tipo de
     assert.throws(() => calculatePurchase({items, ...patch}));
   }
 });
+
+const charges = { freight: { amount: 3.25, currency: 'USD' }, other: { amount: 245.88, currency: 'CRC' } };
+
+test('convierte flete y otros gastos por separado, incluso en una factura en colones', () => {
+  const result = calculatePurchase({ currency: 'CRC', exchangeRate: 500.3456, charges, items });
+  assert.equal(result.subtotalCRC, 40);
+  assert.equal(result.charges.freight.amountCRC, 1626.12);
+  assert.equal(result.charges.other.amountCRC, 245.88);
+  assert.equal(result.expensesCRC, 1872);
+  assert.equal(result.totalCRC, 1912);
+  assert.deepEqual(result.items.map(i => i.lineTotalCRC), [478, 1434]);
+  const allDollars = calculatePurchase({ currency: 'USD', exchangeRate: 500, charges: {
+    ...charges, other: { currency: 'USD', amount: 1.25 },
+  }, items });
+  assert.equal(allDollars.totalCRC, 22250);
+  assert.equal(allDollars.expensesCRC, 2250);
+});
+
+test('rechaza doble total, monedas sin cambio, desglose incompleto y centavos inválidos', () => {
+  const base = { currency: 'CRC', charges, exchangeRate: 500, items };
+  for (const data of [{ exchangeRate: 0 }, { exchangeRate: undefined }, { expensesCRC: 0 }, { charges: null },
+    { charges: { freight: charges.freight } }, { charges: { ...charges, extra: {} } },
+    ...[{ currency: 'EUR' }, { amount: -1 }, { amount: 1.001 }, { amount: 1e9 }, { amountCRC: 1 }].map(
+      patch => ({ charges: { ...charges, freight: { ...charges.freight, ...patch } } })),
+  ]) assert.throws(() => calculatePurchase({ ...base, ...data }));
+  const withoutFreight = { ...charges, freight: { amount: 0, currency: 'USD' } };
+  assert.equal(calculatePurchase({ charges: withoutFreight, items }).totalCRC, 285.88);
+  assert.equal(calculatePurchase({ items, expensesCRC: 0 }).charges, undefined);
+});

@@ -58,7 +58,7 @@ function openingCost(value) {
 }
 
 function purchaseInput(data, today) {
-  const { supplierId, date, items, currency, exchangeRate, expensesCRC } = data;
+  const { supplierId, date, items, currency, exchangeRate, expensesCRC, charges } = data;
   if (!autoId(supplierId)) invalid("Elegí un proveedor.");
   if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date) || date > today
       || !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date) {
@@ -78,7 +78,7 @@ function purchaseInput(data, today) {
   });
   let calculated;
   try {
-    calculated = calculatePurchase({ currency, exchangeRate, expensesCRC, items });
+    calculated = calculatePurchase({ currency, exchangeRate, expensesCRC, charges, items });
   } catch (error) {
     invalid(error.message);
   }
