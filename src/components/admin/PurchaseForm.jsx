@@ -14,6 +14,9 @@ const link = 'inline-flex gap-1.5 items-center min-h-10 rounded-lg text-sm font-
 const primary = 'inline-flex items-center justify-center gap-2 min-h-11 rounded-xl px-4 bg-rose-600 text-white text-sm font-bold hover:bg-rose-700 disabled:opacity-50';
 const amount = { type: 'number', inputMode: 'decimal', step: '0.01', min: '0.01', max: '1000000000' };
 const colones = new Intl.NumberFormat('es-CR', { style: 'currency', currency: 'CRC', minimumFractionDigits: 0, maximumFractionDigits: 2 }).format;
+const dollars = new Intl.NumberFormat('es-CR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format;
+const chargeLabels = { freight: 'Flete', other: 'Otros gastos' };
+const needsRate = (currency, charges) => currency === 'USD' || Object.values(charges).some(c => c.currency === 'USD' && c.amount > 0);
 const variantName = v => v.name || Object.values(v.attributes || {}).join(' / ') || v.sku || 'Única';
 
 function purchaseRows(products, variants) {
@@ -101,12 +104,20 @@ function Summary({ totals }) {
   const usd = totals?.currency === 'USD' && totals.items.reduce((n, item) =>
     n + Math.round(item.unitCost * 100) * item.quantity, 0) / 100;
   return <div className="space-y-1 tabular-nums text-sm">
-    {usd > 0 && <div className="text-xs text-slate-600">
-      US$ {usd.toLocaleString('es-CR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-      {' × ₡'}{totals.exchangeRate.toLocaleString('es-CR', { maximumFractionDigits: 4 })} por dólar
+    {totals && needsRate(totals.currency, totals.charges) && <div className="text-xs text-slate-600">
+      Tipo de cambio · ₡{totals.exchangeRate.toLocaleString('es-CR', { maximumFractionDigits: 4 })} por dólar
     </div>}
-    <div className="flex flex-wrap justify-between gap-1"><span>Subtotal</span><b>{totals ? colones(totals.subtotalCRC) : '—'}</b></div>
-    {totals?.expensesCRC > 0 && <div className="flex flex-wrap justify-between gap-1"><span>Gastos</span><b>{colones(totals.expensesCRC)}</b></div>}
+    <div className="flex flex-wrap justify-between gap-1">
+      <span>Subtotal{usd > 0 && ' (US$ ' + dollars(usd) + ')'}</span>
+      <b>{totals ? colones(totals.subtotalCRC) : '—'}</b>
+    </div>
+    {totals && Object.entries(chargeLabels).map(([key, title]) => {
+      const charge = totals.charges[key];
+      return charge.amount > 0 && <div key={key} className="flex flex-wrap justify-between gap-1">
+        <span>{title}{charge.currency === 'USD' && ' (US$ ' + dollars(charge.amount) + ')'}</span>
+        <b>{colones(charge.amountCRC)}</b>
+      </div>;
+    })}
     <div className="flex flex-wrap justify-between items-baseline gap-1 text-base font-bold"><span>Total de la compra</span><span className="text-xl">{totals ? colones(totals.totalCRC) : '—'}</span></div>
   </div>;
 }
@@ -191,7 +202,9 @@ function PurchaseEditor({ products, categories, suppliers, costs, initial, first
   const [invoice, setInvoice] = useState('');
   const [currency, setCurrency] = useState('CRC');
   const [rate, setRate] = useState('');
-  const [expenses, setExpenses] = useState('');
+  const [chargeFields, setChargeFields] = useState({
+    freight: { amount: '', currency: 'CRC' }, other: { amount: '', currency: 'CRC' },
+  });
   const [notes, setNotes] = useState('');
   const [lines, setLines] = useState(() => first ? [first] : []);
   const [picking, setPicking] = useState(!first);
@@ -213,7 +226,10 @@ function PurchaseEditor({ products, categories, suppliers, costs, initial, first
     quantity: Number(line.quantity), unitCost: Number(line.unitCost),
     ...(line.needsCost && line.openingCostCRC ? { openingCostCRC: Number(line.openingCostCRC) } : {}),
   }));
-  const purchase = { currency, exchangeRate: currency === 'CRC' ? 1 : Number(rate), expensesCRC: Number(expenses), items };
+  const charges = Object.fromEntries(Object.entries(chargeFields).map(([key, charge]) =>
+    [key, { currency: charge.currency, amount: Number(charge.amount) }]));
+  const usesUSD = needsRate(currency, charges);
+  const purchase = { currency, exchangeRate: usesUSD ? Number(rate) : 1, charges, items };
   let totals, invalid;
   if (items.length) {
     try {
@@ -225,6 +241,9 @@ function PurchaseEditor({ products, categories, suppliers, costs, initial, first
 
   function edit(index, key, value) {
     setLines(lines.map((line, i) => i === index ? { ...line, [key]: value } : line));
+  }
+  function editCharge(key, patch) {
+    setChargeFields({ ...chargeFields, [key]: { ...chargeFields[key], ...patch } });
   }
   function prepare(event) {
     event.preventDefault();
@@ -244,6 +263,11 @@ function PurchaseEditor({ products, categories, suppliers, costs, initial, first
       setError(err.message);
     }
   }
+
+  const rateField = usesUSD && <label className={label + ' col-span-2 sm:col-span-1'}>Tipo de cambio (₡ por US$)
+    <input {...amount} required className={field + (!rate ? ' border-amber-400! bg-amber-50!' : '')}
+      min="0.0001" max="100000" step="0.0001" placeholder="Requerido" value={rate} onChange={e => setRate(e.target.value)}/>
+  </label>;
 
   return <>
     <form onSubmit={prepare} className="mx-auto max-w-4xl space-y-4" onChange={() => setError('')} onKeyDown={e => {
@@ -272,15 +296,13 @@ function PurchaseEditor({ products, categories, suppliers, costs, initial, first
         <label className={label}>Factura (opcional)
           <input className={field} maxLength={100} value={invoice} onChange={e => setInvoice(e.target.value)}/>
         </label>
-        <label className={label}>Moneda
-          <select className={field} value={currency} onChange={e => setCurrency(e.target.value)}>
+        <label className={label}>Moneda de la factura
+          <select className={field + ' text-sm! px-2!'} value={currency} onChange={e => setCurrency(e.target.value)}>
             <option value="CRC">Colones (₡)</option>
             <option value="USD">Dólares (US$)</option>
           </select>
         </label>
-        {currency === 'USD' && <label className={label + ' col-span-2 sm:col-span-1'}>Tipo de cambio (₡ por US$)
-          <input {...amount} required className={field} min="0.0001" max="100000" step="0.0001" value={rate} onChange={e => setRate(e.target.value)}/>
-        </label>}
+        {currency === 'USD' && rateField}
       </section>
       <section className={panel}>
         <h2 className="font-bold mb-1">Productos recibidos</h2>
@@ -315,9 +337,22 @@ function PurchaseEditor({ products, categories, suppliers, costs, initial, first
             <p className="pt-3 text-sm text-slate-600">Llegaste a 50 variantes en esta compra.</p>}
       </section>
       <section className={panel + ' space-y-3'}>
-        <label className={label}>Gastos adicionales (₡)
-          <input {...amount} min="0" className={field} value={expenses} placeholder="Opcional" onChange={e => setExpenses(e.target.value)}/>
-        </label>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {Object.entries(chargeLabels).map(([key, title]) => <div key={key} className="flex gap-2 items-end min-w-0">
+            <label className={label + ' flex-1'}>{title}
+              <input {...amount} min="0" className={field} value={chargeFields[key].amount} placeholder="Opcional"
+                onChange={e => editCharge(key, { amount: e.target.value })}/>
+            </label>
+            <label className={label + ' w-24'}>Moneda
+              <select className={field} aria-label={key === 'freight' ? 'Moneda del flete' : 'Moneda de otros gastos'}
+                value={chargeFields[key].currency} onChange={e => editCharge(key, { currency: e.target.value })}>
+                <option value="CRC">CRC</option>
+                <option value="USD">USD</option>
+              </select>
+            </label>
+          </div>)}
+        </div>
+        {currency === 'CRC' && rateField}
         <p className="text-xs text-slate-600">El flete y otros gastos se reparten según el valor de cada producto.</p>
         <details>
           <summary className="cursor-pointer text-sm font-semibold">Nota interna (opcional)</summary>
