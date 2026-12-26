@@ -204,7 +204,7 @@ export default function ProductsPage() {
     const autoSku = generateSku(parentProduct?.name, '');
     setVariantParentId(productId);
     setEditingVariant(null);
-    setVariantForm({ name: '', sku: autoSku, price: parentProduct?.basePrice || '', stock: '', imageUrl: '', commercialStatus: 'disponible', supplyType: 'stock_propio' });
+    setVariantForm({ name: '', sku: autoSku, price: parentProduct?.inventoryGroup === 'licras' ? '' : parentProduct?.basePrice || '', stock: '', imageUrl: '', commercialStatus: 'disponible', supplyType: 'stock_propio' });
     setIsVariantModal(true);
   };
 
@@ -223,20 +223,24 @@ export default function ProductsPage() {
     setIsVariantModal(true);
   };
 
-  const editingDecant = isSaleDecant(products.find(p => p.id === variantParentId));
+  const variantParent = products.find(p => p.id === variantParentId);
+  const editingDecant = isSaleDecant(variantParent);
+  const editingLegging = variantParent?.inventoryGroup === 'licras';
 
   const handleSaveVariant = async (e) => {
     e.preventDefault();
     const data = {
       name: variantForm.name.trim(),
       sku: variantForm.sku.trim(),
-      price: editingVariant?.price === null && variantForm.price === '' ? null : Number(variantForm.price) || 0,
+      price: editingLegging && variantForm.price === '' ? null : Number(variantForm.price) || 0,
       stock: Number(variantForm.stock) || 0,
       imageUrl: variantForm.imageUrl.trim(),
       commercialStatus: variantForm.commercialStatus,
       supplyType: editingDecant ? 'stock_propio' : variantForm.supplyType,
     };
     if (editingVariant) {
+      // Una edición de nombre o precio no debe deshacer un ajuste de inventario.
+      if (data.stock === (editingVariant.stock ?? 0)) delete data.stock;
       await updateVariant(variantParentId, editingVariant.id, data);
     } else {
       await createVariant(variantParentId, data);
@@ -504,11 +508,11 @@ export default function ProductsPage() {
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="text-xs font-bold text-slate-400 uppercase mb-1 block">Precio (₡)</label>
-                  <input type="number" placeholder={editingVariant?.price === null ? "Usar precio base" : undefined} value={variantForm.price} onChange={e => setVariantForm({ ...variantForm, price: e.target.value })} className="w-full p-3 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-rose-500" />
+                  <input type="number" min={editingLegging ? 1000 : undefined} placeholder={editingLegging ? "Usar precio base" : undefined} value={variantForm.price} onChange={e => setVariantForm({ ...variantForm, price: e.target.value })} className="w-full p-3 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-rose-500" />
                 </div>
                 <div>
                   <label className="text-xs font-bold text-slate-400 uppercase mb-1 block">Stock</label>
-                  <input type="number" min="0" step="1" value={variantForm.stock} onChange={e => setVariantForm({ ...variantForm, stock: e.target.value })} className="w-full p-3 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-rose-500" />
+                  <input type="number" min={Math.max(0, editingVariant?.reservedStock || 0)} step="1" value={variantForm.stock} onChange={e => setVariantForm({ ...variantForm, stock: e.target.value })} className="w-full p-3 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-rose-500" />
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-4">

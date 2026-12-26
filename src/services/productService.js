@@ -78,7 +78,7 @@ export async function createVariant(productId, data) {
   const variant = {
     name: data.name || '',
     sku: data.sku || '',
-    price: Number(data.price) || 0,
+    price: data.price === null ? null : Number(data.price) || 0,
     stock: Number(data.stock) || 0,
     reservedStock: 0,
     imageUrl: data.imageUrl || '',

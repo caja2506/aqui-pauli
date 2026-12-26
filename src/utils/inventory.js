@@ -92,7 +92,8 @@ export function buildLeggingDraft({ name, price, image, variants }) {
     return {
       name: label, stock: Number(stock), reservedStock: 0, price: null, order,
       commercialStatus: 'disponible', supplyType: 'stock_propio', active: true,
-      imageUrl: '', attributes: { color: color.trim(), talla: size.trim().toUpperCase() },
+      // El nombre se edita en Productos. No duplicar la talla y el color.
+      imageUrl: '', attributes: {},
     };
   });
   return {

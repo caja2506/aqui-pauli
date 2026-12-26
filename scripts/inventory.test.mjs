@@ -140,3 +140,14 @@ test('ajustar solo cambia stock y respeta las reservas y ediciones concurrentes'
   }
   assert.throws(() => validateAdjustment(row, { ...row.product, active: false }, row.variant, 6));
 });
+
+test('una variante renombrada se busca por su talla y color actuales', () => {
+  const { product, variants } = buildLeggingDraft({
+    name: 'Ajuste alto', price: '', image: '', variants: [{ color: 'Negro', size: 'M', stock: '3' }],
+  });
+  const options = { p: [{ ...variants[0], name: 'Rojo / L' }] };
+  const matching = search => inventoryRows([{ ...product, id: 'p' }], options, [], { search });
+  assert.equal(matching('Negro').length, 0);
+  assert.equal(matching('M').length, 0);
+  assert.equal(matching('Rojo L').length, 1);
+});
