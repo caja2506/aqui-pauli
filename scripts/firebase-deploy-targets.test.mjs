@@ -100,3 +100,14 @@ test('extraer la regla de ID del catálogo solo publica su consumidor de Firebas
   assert(mixed.includes('functions:default:syncCatalogBatch'));
   assert(mixed.includes('functions:default:createOrderWithReservation'));
 });
+
+test('ventas externas aisladas solo publican su callable y las reglas', () => {
+  const next = before.replace('};', '  ...require("./adminSales"),\n};');
+  const files = ['functions/adminSales.js', 'functions/lib/adminSales.js', 'functions/index.js',
+    'functions/test/adminSales.test.js', 'functions/test/firestore-payments.emulator.test.js', 'firestore.rules'];
+  assert.equal(firebaseDeployTargets(files, before, next), 'firestore:rules,functions:default:manageAdminSale');
+  assert.equal(firebaseDeployTargets(['functions/adminSales.js']), 'firestore:rules,functions:default:manageAdminSale');
+  const mixed = firebaseDeployTargets([...files, 'functions/orders.js'], before, next);
+  assert.ok(mixed.includes('functions:default:manageAdminSale'));
+  assert.ok(mixed.includes('functions:default:createOrderWithReservation'));
+});

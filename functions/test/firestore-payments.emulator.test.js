@@ -367,6 +367,33 @@ describe("reglas de pagos (Firestore Emulator)", { skip: !process.env.FIRESTORE_
     await assertSucceeds(sdk.getDoc(sdk.doc(d, "orders/guest-order/items/item_0")));
   });
 
+  test("ventas y costos son privados y ni el admin escribe ventas directamente", async () => {
+    const admin = db("admin");
+    const sale = "admin_sales/one";
+    const cost = "admin_sale_costs/manual_one";
+    const patch = { unitCosts: [10500], lineKeys: ["item1"], updatedBy: "admin", updatedAt: sdk.serverTimestamp() };
+    await env.withSecurityRulesDisabled(async ctx => {
+      await sdk.setDoc(sdk.doc(ctx.firestore(), sale), { status: "completed", customerName: "Prueba", total: 17000 });
+    });
+    await assertSucceeds(sdk.getDoc(sdk.doc(admin, sale)));
+    await assertSucceeds(sdk.setDoc(sdk.doc(admin, cost), patch));
+    await assertSucceeds(sdk.getDoc(sdk.doc(admin, cost)));
+    await assertFails(sdk.setDoc(sdk.doc(admin, cost), { ...patch, updatedBy: "other" }));
+    await assertFails(sdk.setDoc(sdk.doc(admin, cost), { ...patch, lineKeys: [] }));
+    for (const client of [db("owner"), env.unauthenticatedContext().firestore()]) {
+      for (const key of [sale, cost]) {
+        await assertFails(sdk.getDoc(sdk.doc(client, key)));
+        await assertFails(sdk.getDocs(sdk.collection(client, key.split("/")[0])));
+      }
+      await assertFails(sdk.setDoc(sdk.doc(client, cost), { ...patch, updatedBy: "owner" }));
+    }
+    for (const client of [admin, db("owner"), env.unauthenticatedContext().firestore()]) {
+      await assertFails(sdk.setDoc(sdk.doc(client, "admin_sales/fake"), { total: 1 }));
+      await assertFails(sdk.updateDoc(sdk.doc(client, sale), { status: "voided" }));
+      await assertFails(sdk.deleteDoc(sdk.doc(client, sale)));
+    }
+  });
+
   test("catálogo y CRM conservan sus permisos", async () => {
     await assertSucceeds(sdk.setDoc(sdk.doc(db("admin"), "products/p1"), { name: "Perfume", basePrice: 100 }));
     await assertSucceeds(sdk.getDoc(sdk.doc(env.unauthenticatedContext().firestore(), "products/p1")));

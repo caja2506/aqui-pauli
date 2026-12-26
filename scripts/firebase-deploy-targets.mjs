@@ -9,6 +9,7 @@ const existingFunctions = [
   'createOrderWithReservation', 'deleteOrder', 'manageCashOnDeliveryOrder', 'submitPaymentProof', 'approvePaymentManually',
   'quoteCartDelivery', 'validateDiscountCode', 'generateDiscountBatch', 'releaseOrderDiscount',
   'paypalCreateOrder', 'paypalCaptureOrder', 'paypalGetQuote', 'cleanExpiredReservations',
+  'manageAdminSale',
   'importSupplierCatalog', 'lookupExternalPrice', 'getPricingExchangeRate',
 ];
 const giveawayFiles = new Set([
@@ -37,6 +38,15 @@ function withoutGiveawayExport(source) {
 export function firebaseDeployTargets(changedPaths, indexBefore = '', indexAfter = '') {
   const catalogFiles = ['functions/lib/catalogId.mjs', 'functions/lib/metaFeed.js', 'functions/test/metaFeed.test.js'];
   const backendPaths = changedPaths.filter(path => path.startsWith('functions/') || path === 'firestore.rules');
+  const salesFiles = ['functions/adminSales.js', 'functions/lib/adminSales.js', 'functions/test/adminSales.test.js'];
+  const withoutSalesExport = source => source.replace(/^  \.\.\.require\("\.\/adminSales"\),\r?\n/gm, '');
+  const isolatedSalesIndex = !changedPaths.includes('functions/index.js')
+    || (indexBefore && indexAfter && withoutSalesExport(indexBefore) === withoutSalesExport(indexAfter));
+  if (backendPaths.some(path => salesFiles.includes(path)) && isolatedSalesIndex
+    && backendPaths.every(path => salesFiles.includes(path) || ['firestore.rules', 'functions/index.js',
+      'functions/test/firestore-payments.emulator.test.js'].includes(path))) {
+    return 'firestore:rules,functions:default:manageAdminSale';
+  }
   const pricingFiles = ['functions/adminPricing.js', 'functions/lib/supplierPricing.js', 'functions/lib/externalPriceReferences.json', 'functions/test/supplierPricing.test.js'];
   const withoutPricingExport = source => source.replace(/^  \.\.\.require\("\.\/adminPricing"\),\r?\n/gm, '');
   const isolatedPricingIndex = !changedPaths.includes('functions/index.js')
