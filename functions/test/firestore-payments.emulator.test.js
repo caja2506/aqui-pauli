@@ -413,6 +413,15 @@ describe("reglas de pagos (Firestore Emulator)", { skip: !process.env.FIRESTORE_
     }
   });
 
+  test("el límite de Gemini solo lo administra el servidor", async () => {
+    for (const client of [db("admin"), db("owner"), env.unauthenticatedContext().firestore()]) {
+      const ref = sdk.doc(client, "admin_chat_usage/business");
+      await assertFails(sdk.getDoc(ref));
+      await assertFails(sdk.setDoc(ref, { used: 0 }));
+      await assertFails(sdk.deleteDoc(ref));
+    }
+  });
+
   test("catálogo y CRM conservan sus permisos", async () => {
     await assertSucceeds(sdk.setDoc(sdk.doc(db("admin"), "products/p1"), { name: "Perfume", basePrice: 100 }));
     await assertSucceeds(sdk.getDoc(sdk.doc(env.unauthenticatedContext().firestore(), "products/p1")));
