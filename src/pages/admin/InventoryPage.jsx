@@ -182,18 +182,23 @@ function Model({ product, items, view, onAdjust }) {
                 {variant?.commercialStatus === 'agotado' && <span>Marcada como agotada</span>}
               </div>
             </div>
-            {physical != null ? <div className="flex gap-2 items-center justify-between w-full sm:w-auto">
-              <div className="flex flex-1 sm:flex-none items-center gap-2 sm:gap-6">
+            {physical != null ? <div className="flex gap-1 sm:gap-2 items-center justify-between w-full sm:w-auto">
+              <div className="flex flex-1 sm:flex-none items-center gap-1 sm:gap-4">
                 {[['Físicas', physical], ['Reservadas', reserved], ['Libres', free]].map(([text, value]) =>
-                  <div key={text} className={'text-center flex-1 sm:min-w-20 rounded-lg px-1 py-1 ' +
+                  <div key={text} className={'text-center flex-1 sm:min-w-20 rounded-lg sm:px-1 py-1 ' +
                     (text !== 'Libres' ? 'text-slate-600' : free ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-900')}>
                     <div className="text-[11px]">{text}</div><div className="text-sm font-bold tabular-nums">{value}</div>
                   </div>
                 )}
               </div>
-              <button aria-label={'Ajustar ' + product.name + ' ' + label} onClick={() => onAdjust(row)}
-                className="inline-flex items-center gap-1.5 rounded-xl text-rose-700 bg-rose-50 hover:bg-rose-100 h-11 px-3 text-xs font-bold sm:ml-4">
-                <Pencil size={14}/> Ajustar
+              {free > 0 && (variant.supplyType ?? product.supplyType ?? 'stock_propio') === 'stock_propio' && <Link to="/admin/ventas" state={{ newSale: true, productId: product.id, variantId: variant.id }}
+                aria-label={'Vender ' + product.name + ' ' + label}
+                className="inline-flex items-center justify-center bg-rose-600 text-white hover:bg-rose-700 text-xs font-bold rounded-xl h-11 px-2 sm:px-3 sm:ml-4">
+                Vender
+              </Link>}
+              <button title="Ajustar existencias" aria-label={'Ajustar ' + product.name + ' ' + label} onClick={() => onAdjust(row)}
+                className="inline-flex items-center gap-1.5 rounded-xl text-rose-700 bg-rose-50 hover:bg-rose-100 h-11 px-3 text-xs font-bold">
+                <Pencil size={14}/> <span className="max-sm:sr-only">Ajustar</span>
               </button>
             </div> : <p className="text-xs font-semibold text-slate-600">{{ order: 'Bajo pedido', invalid: 'Revisar cantidades', missing: 'Agregá tallas desde Productos' }[kind]}</p>}
           </li>;
