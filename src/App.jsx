@@ -43,6 +43,7 @@ import PricingPage from './pages/admin/PricingPage';
 import GiveawayAdminPage from './pages/admin/GiveawayAdminPage';
 import TilopayPilotPage from './pages/admin/TilopayPilotPage';
 
+const SalesPage = React.lazy(() => import('./pages/admin/SalesPage'));
 const InventoryPage = React.lazy(() => import('./pages/admin/InventoryPage'));
 
 // ========================================
@@ -176,6 +177,11 @@ export default function App() {
           <Route path="inventario" element={
             <React.Suspense fallback={<p role="status">Cargando inventario…</p>}>
               <InventoryPage />
+            </React.Suspense>
+          } />
+          <Route path="ventas" element={
+            <React.Suspense fallback={<p role="status">Cargando ventas…</p>}>
+              <SalesPage />
             </React.Suspense>
           } />
           <Route path="productos" element={<ProductsPage />} />

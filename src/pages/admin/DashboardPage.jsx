@@ -1,23 +1,29 @@
-import React from 'react';
+import { Link } from 'react-router-dom';
+import { costaRicaDate, salesForMonth, summarizeSales } from '../../utils/sales';
 import { Package, ClipboardList, Users, DollarSign, TrendingUp, ShoppingCart } from 'lucide-react';
 import { useCollection } from '../../hooks/useCollection';
 import { formatCRC } from '../../utils/formatters';
 
 export default function DashboardPage() {
   const { data: products } = useCollection('products');
-  const { data: orders } = useCollection('orders');
+  const { data: orders, loading, error } = useCollection('orders');
+  const month = costaRicaDate().slice(0, 7);
+  const sales = useCollection('admin_sales', {
+    whereConditions: [['date', '>=', month + '-01'], ['date', '<=', month + '-31']],
+  });
   const { data: brands } = useCollection('brands');
   const { data: categories } = useCollection('categories');
 
   const activeProducts = products.filter(p => p.active && !p.deleted);
-  const totalRevenue = orders.reduce((sum, o) => sum + (o.total || 0), 0);
+  const totalRevenue = loading || error || sales.loading || sales.error ? '—'
+    : formatCRC(summarizeSales(salesForMonth({ orders, sales: sales.data, month })).total);
   const pendingOrders = orders.filter(o => ['pendiente_pago', 'revision_manual', 'por_preparar', 'preparando'].includes(o.status));
 
   const stats = [
     { icon: Package, label: 'Productos Activos', value: activeProducts.length, color: 'indigo' },
     { icon: ClipboardList, label: 'Pedidos Pendientes', value: pendingOrders.length, color: 'amber' },
-    { icon: DollarSign, label: 'Ingresos Totales', value: formatCRC(totalRevenue), color: 'green' },
-    { icon: ShoppingCart, label: 'Total Pedidos', value: orders.length, color: 'rose' },
+    { icon: DollarSign, label: 'Ventas del mes sin envío', value: totalRevenue, color: 'green' },
+    { icon: ShoppingCart, label: 'Pedidos web', value: orders.length, color: 'rose' },
     { icon: TrendingUp, label: 'Marcas', value: brands.length, color: 'blue' },
     { icon: Users, label: 'Categorías', value: categories.length, color: 'pink' },
   ];
@@ -35,7 +41,7 @@ export default function DashboardPage() {
     <div className="space-y-6 animate-in fade-in duration-300">
       <div className="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm">
         <h2 className="font-black text-2xl text-slate-800 tracking-tight">Dashboard</h2>
-        <p className="text-sm text-slate-400 mt-1">Resumen general de la tienda</p>
+        <Link className="text-sm font-semibold text-rose-700 hover:underline" to="/admin/ventas">Ver ventas y ganancias del mes →</Link>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">

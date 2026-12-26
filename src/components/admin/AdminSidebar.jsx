@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
-  LayoutDashboard, Tag, FolderTree, Package, ClipboardList, Boxes,
+  LayoutDashboard, Tag, FolderTree, Package, ClipboardList, Boxes, ReceiptText,
   Users, LogOut, Shield, ShoppingBag, ArrowLeft, Menu, X, Truck, Gift,
   Calculator, PanelLeftClose, PanelLeftOpen,
 } from 'lucide-react';
@@ -11,6 +11,7 @@ import { useRole } from '../../contexts/RoleContext';
 const NAV_ITEMS = [
   { to: '/admin', icon: LayoutDashboard, label: 'Dashboard', short: 'Inicio', exact: true },
   { to: '/admin/inventario', icon: Boxes, label: 'Inventario' },
+  { to: '/admin/ventas', icon: ReceiptText, label: 'Ventas' },
   { to: '/admin/marcas', icon: Tag, label: 'Marcas' },
   { to: '/admin/categorias', icon: FolderTree, label: 'Categorías' },
   { to: '/admin/productos', icon: Package, label: 'Productos' },
@@ -127,7 +128,11 @@ function AdminNavigation({ user, signOut }) {
       <header className={`flex shrink-0 items-center gap-2 border-b border-slate-200 bg-white px-2 py-1 ${hidden ? '' : 'md:hidden'}`}>
         {menuButton}
         <span className="min-w-0 flex-1 truncate text-sm font-bold">{current?.label || 'Admin'}</span>
-        {current?.to !== '/admin/inventario' && (
+        {current?.to === '/admin/inventario' ? (
+          <Link to="/admin/ventas" className="flex min-h-11 items-center gap-1.5 rounded-xl px-2 text-xs font-bold text-rose-700 hover:bg-rose-50 md:hidden">
+            <ReceiptText size={17} /> Ventas
+          </Link>
+        ) : (
           <Link to="/admin/inventario" className="flex min-h-11 items-center gap-1.5 rounded-xl px-2 text-xs font-bold text-rose-700 hover:bg-rose-50 md:hidden">
             <Boxes size={17} /> Inventario
           </Link>
