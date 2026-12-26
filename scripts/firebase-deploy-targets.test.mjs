@@ -111,3 +111,14 @@ test('ventas externas aisladas solo publican su callable y las reglas', () => {
   assert.ok(mixed.includes('functions:default:manageAdminSale'));
   assert.ok(mixed.includes('functions:default:createOrderWithReservation'));
 });
+
+test('compras aisladas solo publican su callable y las reglas privadas', () => {
+  const previous = 'module.exports = {\n  ...require("./adminSales"),\n};\n';
+  const next = previous.replace('};', '  ...require("./adminPurchases"),\n};');
+  const files = ['functions/index.js', 'functions/adminPurchases.js', 'functions/lib/adminPurchases.js',
+    'functions/lib/purchaseMath.mjs', 'functions/test/purchaseMath.test.js', 'functions/test/adminPurchases.test.js',
+    'functions/test/firestore-payments.emulator.test.js', 'firestore.rules', 'src/App.jsx'];
+  assert.equal(firebaseDeployTargets(files, previous, next), 'firestore:rules,functions:default:manageAdminPurchase');
+  assert.ok(firebaseDeployTargets(files.concat('functions/paypal.js'), previous, next).includes('functions:default:paypalCaptureOrder'));
+  assert.ok(firebaseDeployTargets([]).includes('functions:default:manageAdminPurchase'));
+});

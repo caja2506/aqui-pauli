@@ -29,4 +29,5 @@ module.exports = {
   ...require("./promotions"),
   ...require("./adminPricing"),
   ...require("./adminSales"),
+  ...require("./adminPurchases"),
 };
