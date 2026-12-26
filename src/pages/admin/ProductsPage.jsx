@@ -1,6 +1,8 @@
 import { isSaleDecant } from '../../../functions/lib/decantSale.mjs';
 import { useState } from 'react';
-import { Plus, Edit3, Trash2, Package, Search, Eye, EyeOff, X, ChevronDown, Tag, RefreshCw } from 'lucide-react';
+import { Link, useLocation } from 'react-router-dom';
+import { matchesCategory } from '../../utils/storeCategories';
+import { Plus, Edit3, Trash2, Package, Search, Eye, EyeOff, X, ChevronDown, Tag, RefreshCw, Boxes } from 'lucide-react';
 import { useCollection } from '../../hooks/useCollection';
 import { createProduct, updateProduct, deleteProduct, toggleProductActive, createVariant, updateVariant, deleteVariant, createBrand, updateBrand, deleteBrand, createCategory, updateCategory, deleteCategory } from '../../services/productService';
 import { collection, getDocs } from 'firebase/firestore';
@@ -16,8 +18,12 @@ export default function ProductsPage() {
   const { data: products } = useCollection('products');
   const { data: brands } = useCollection('brands');
   const { data: categories } = useCollection('categories');
+  const { state } = useLocation();
   const [search, setSearch] = useState('');
-  const [showDeleted, setShowDeleted] = useState(false);
+  const [selectedId, setSelectedId] = useState(state?.productId || '');
+  const [publicationError, setPublicationError] = useState('');
+  const [categoryId, setCategoryId] = useState('');
+  const categoryById = Object.fromEntries(categories.map(c => [c.id, c]));
 
   // Product modal
   const [isProductModal, setIsProductModal] = useState(false);
@@ -105,7 +111,8 @@ export default function ProductsPage() {
   };
 
   const filteredProducts = products.filter(p => {
-    if (!showDeleted && p.deleted) return false;
+    if (selectedId && p.id !== selectedId) return false;
+    if (p.deleted || !matchesCategory(p, categoryId, categoryById)) return false;
     const s = search.toLowerCase();
     return !s || (p.name || '').toLowerCase().includes(s);
   });
@@ -124,6 +131,23 @@ export default function ProductsPage() {
       await loadVariants(productId);
     }
   };
+
+  async function changeVisibility(product) {
+    setPublicationError('');
+    if (product.inventoryGroup === 'licras' && !product.active) {
+      if (!Number.isSafeInteger(product.basePrice) || product.basePrice < 1000) {
+        setPublicationError('Agregá un precio base de al menos ₡1 000 antes de publicar.');
+        openEditProduct(product);
+        return;
+      }
+      if (!window.confirm('¿Publicar «' + product.name + '» con sus tallas y cantidades en la tienda?')) return;
+    }
+    try {
+      await toggleProductActive(product.id, !product.active);
+    } catch {
+      setPublicationError('No pudimos actualizar la visibilidad. Volvé a intentarlo.');
+    }
+  }
 
   // Product CRUD
   const openNewProduct = () => {
@@ -159,7 +183,9 @@ export default function ProductsPage() {
       await updateProduct(editingProduct.id, data);
     } else {
       await createProduct(data);
+      setSelectedId('');
     }
+    setPublicationError('');
     setIsProductModal(false);
   };
 
@@ -178,7 +204,7 @@ export default function ProductsPage() {
     const autoSku = generateSku(parentProduct?.name, '');
     setVariantParentId(productId);
     setEditingVariant(null);
-    setVariantForm({ name: '', sku: autoSku, price: parentProduct?.basePrice || '', stock: '', imageUrl: '', commercialStatus: 'disponible', supplyType: 'stock_propio' });
+    setVariantForm({ name: '', sku: autoSku, price: parentProduct?.inventoryGroup === 'licras' ? '' : parentProduct?.basePrice || '', stock: '', imageUrl: '', commercialStatus: 'disponible', supplyType: 'stock_propio' });
     setIsVariantModal(true);
   };
 
@@ -197,20 +223,24 @@ export default function ProductsPage() {
     setIsVariantModal(true);
   };
 
-  const editingDecant = isSaleDecant(products.find(p => p.id === variantParentId));
+  const variantParent = products.find(p => p.id === variantParentId);
+  const editingDecant = isSaleDecant(variantParent);
+  const editingLegging = variantParent?.inventoryGroup === 'licras';
 
   const handleSaveVariant = async (e) => {
     e.preventDefault();
     const data = {
       name: variantForm.name.trim(),
       sku: variantForm.sku.trim(),
-      price: Number(variantForm.price) || 0,
+      price: editingLegging && variantForm.price === '' ? null : Number(variantForm.price) || 0,
       stock: Number(variantForm.stock) || 0,
       imageUrl: variantForm.imageUrl.trim(),
       commercialStatus: variantForm.commercialStatus,
       supplyType: editingDecant ? 'stock_propio' : variantForm.supplyType,
     };
     if (editingVariant) {
+      // Una edición de nombre o precio no debe deshacer un ajuste de inventario.
+      if (data.stock === (editingVariant.stock ?? 0)) delete data.stock;
       await updateVariant(variantParentId, editingVariant.id, data);
     } else {
       await createVariant(variantParentId, data);
@@ -220,27 +250,25 @@ export default function ProductsPage() {
   };
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-300">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-6 rounded-3xl border border-slate-100 shadow-sm">
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="font-black text-2xl text-slate-800 tracking-tight">Productos</h2>
-          <p className="text-sm text-slate-400 mt-1">{filteredProducts.length} producto{filteredProducts.length !== 1 ? 's' : ''}</p>
+          <h2 className="font-black text-2xl text-slate-800 tracking-tight max-md:sr-only">Productos</h2>
+          <p className="text-xs sm:text-sm text-slate-500">{filteredProducts.length} producto{filteredProducts.length !== 1 ? 's' : ''}</p>
         </div>
         <div className="flex items-center gap-2">
           <button
             onClick={handleSyncCatalog}
             disabled={syncing}
-            className={`px-4 py-3 rounded-2xl font-bold text-sm flex items-center gap-2 transition-all ${
-              syncing
-                ? 'bg-green-100 text-green-600 cursor-wait'
-                : 'bg-green-50 text-green-700 hover:bg-green-100 active:scale-95 border border-green-200'
-            }`}
+            aria-label={syncing ? 'Sincronizando WhatsApp' : 'Sincronizar catálogo completo con WhatsApp'}
+            title="Sincronizar catálogo completo con WhatsApp"
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl min-h-10 min-w-10 text-xs font-semibold text-emerald-800 hover:bg-emerald-50 disabled:opacity-60 sm:px-3"
           >
-            <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
-            {syncing ? 'Sincronizando...' : 'Sync WhatsApp'}
+            <RefreshCw className={`size-4 ${syncing ? 'animate-spin' : ''}`} />
+            <span className="max-[345px]:sr-only">{syncing ? 'Sincronizando…' : 'WhatsApp'}</span>
           </button>
-          <button onClick={openNewProduct} className="bg-rose-600 text-white px-6 py-3 rounded-2xl font-black shadow-lg flex items-center justify-center active:scale-95 transition-transform text-sm">
-            <Plus className="mr-2 w-4 h-4" /> Nuevo Producto
+          <button onClick={openNewProduct} className="bg-rose-600 text-white px-4 min-h-11 rounded-xl font-bold hover:bg-rose-700 inline-flex items-center gap-1.5 text-sm">
+            <Plus className="size-4" /> Nuevo<span className="hidden sm:inline">producto</span>
           </button>
         </div>
       </div>
@@ -254,13 +282,25 @@ export default function ProductsPage() {
         </div>
       )}
 
-      {/* Search */}
-      <div className="flex gap-3">
-        <div className="relative flex-1">
-          <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-          <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar productos..." className="w-full pl-12 pr-4 py-3 border border-slate-200 rounded-2xl text-sm outline-none focus:ring-2 focus:ring-rose-500 bg-white shadow-sm" />
+      <div className="flex flex-wrap gap-2">
+        <div className="relative max-sm:w-full sm:flex-1 sm:min-w-40">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-slate-400" />
+          <input type="search" aria-label="Buscar productos" value={search} onChange={e => { setSearch(e.target.value); setSelectedId(''); }} placeholder="Buscar productos…" className="w-full pl-10 pr-3 h-11 border border-slate-200 rounded-xl sm:text-sm outline-none focus:ring-2 focus:ring-rose-500 bg-white" />
         </div>
+        <select aria-label="Categoría de productos" value={categoryId} onChange={e => { setCategoryId(e.target.value); setSelectedId(''); }}
+          className="min-w-0 flex-1 sm:max-w-60 h-11 px-3 rounded-xl border border-slate-200 bg-white text-sm">
+          <option value="">Todas las categorías</option>
+          {categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </select>
+        <Link to="/admin/inventario" className="hidden md:inline-flex items-center justify-center gap-2 h-11 px-3 rounded-xl text-rose-700 font-bold text-sm bg-rose-50 hover:bg-rose-100">
+          <Boxes className="size-4"/> Inventario
+        </Link>
       </div>
+
+      {selectedId && (
+        <button className="text-sm font-semibold text-rose-700" onClick={() => setSelectedId('')}>Ver todos los productos</button>
+      )}
+      {publicationError && <p role="alert" className="text-sm text-red-700">{publicationError}</p>}
 
       {/* Products */}
       {filteredProducts.length > 0 ? (
@@ -272,9 +312,9 @@ export default function ProductsPage() {
             return (
               <div key={product.id} className={`bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden ${product.deleted ? 'opacity-50' : ''}`}>
                 {/* Product row */}
-                <div className="flex items-center gap-3 p-4">
+                <div className="flex flex-wrap items-center gap-3 p-4">
                   {/* Expand toggle */}
-                  <button onClick={() => toggleExpand(product.id)} className={`shrink-0 transition-transform ${expandedProduct === product.id ? 'rotate-180' : ''}`}>
+                  <button aria-label="Ver variantes" onClick={() => toggleExpand(product.id)} className={`shrink-0 transition-transform ${expandedProduct === product.id ? 'rotate-180' : ''}`}>
                     <ChevronDown className="w-4 h-4 text-slate-400" />
                   </button>
 
@@ -288,24 +328,27 @@ export default function ProductsPage() {
                   </div>
 
                   {/* Info */}
-                  <div className="min-w-0 flex-1">
-                    <div className="font-bold text-slate-900 text-sm truncate">{product.name}</div>
+                  <div className="min-w-[min(100%,8rem)] flex-1">
+                    <div className="font-bold text-slate-900 text-sm break-words">{product.name}</div>
                     <div className="flex items-center gap-2 flex-wrap">
                       {brandName && <span className="text-[10px] font-bold text-slate-400">{brandName}</span>}
-                      <span className="text-xs font-black text-rose-600">{formatCRC(product.basePrice)}</span>
+                      <span className="text-xs font-black text-rose-600">{product.basePrice ? formatCRC(product.basePrice) : 'Sin precio'}</span>
+                      {!product.active && product.inventoryGroup === 'licras' && <span className="text-xs text-amber-800">Sin publicar</span>}
                     </div>
                   </div>
 
                   {/* Actions */}
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="flex items-center gap-1 shrink-0 max-sm:ml-auto">
                     <button
-                      onClick={() => toggleProductActive(product.id, !product.active)}
-                      className={`p-2 rounded-lg transition-all ${product.active ? 'text-green-600 bg-green-50' : 'text-slate-400 bg-slate-100'}`}
-                      title={product.active ? 'Activo' : 'Inactivo'}
+                      onClick={() => changeVisibility(product)}
+                      aria-label={(product.active ? 'Ocultar ' : 'Publicar ') + product.name}
+                      className={`inline-flex items-center gap-1 text-xs font-bold p-2 rounded-lg transition-all ${product.active ? 'text-green-700 bg-green-50' : 'text-slate-700 bg-slate-100 hover:bg-rose-50 hover:text-rose-700'}`}
+                      title={product.active ? 'Ocultar de la tienda' : 'Publicar en la tienda'}
                     >
                       {product.active ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                      {!product.active && product.inventoryGroup === 'licras' && 'Publicar'}
                     </button>
-                    <button onClick={() => openEditProduct(product)} className="p-2 text-amber-500 bg-amber-50 rounded-lg hover:bg-amber-100">
+                    <button aria-label="Editar producto" onClick={() => openEditProduct(product)} className="p-2 text-amber-500 bg-amber-50 rounded-lg hover:bg-amber-100">
                       <Edit3 className="w-4 h-4" />
                     </button>
                     <button
@@ -334,20 +377,20 @@ export default function ProductsPage() {
                     {variants.length > 0 ? (
                       <div className="space-y-2">
                         {variants.map(v => (
-                          <div key={v.id} className="bg-white p-3 rounded-xl border border-slate-200 flex items-center gap-3">
+                          <div key={v.id} className="bg-white p-3 rounded-xl border border-slate-200 flex flex-wrap items-center gap-3">
                             <div className="w-10 h-10 rounded-lg bg-slate-50 border overflow-hidden shrink-0">
                               {v.imageUrl ? <img src={v.imageUrl} alt="" className="w-full h-full object-cover" /> : <div className="w-full h-full" />}
                             </div>
-                            <div className="min-w-0 flex-1">
+                            <div className="min-w-[min(100%,8rem)] flex-1">
                               <span className="font-bold text-slate-900 text-sm truncate block">{v.name || 'Sin nombre'}</span>
                               <div className="flex items-center gap-2 flex-wrap mt-0.5">
                                 <span className="text-[10px] text-slate-400">SKU: {v.sku || '—'}</span>
-                                <span className="text-xs font-bold text-rose-600">{formatCRC(v.price)}</span>
+                                <span className="text-xs font-bold text-rose-600">{formatCRC(v.price ?? product.basePrice)}</span>
                                 <span className="text-[10px] text-slate-400">Stock: {v.stock}</span>
                                 <StatusBadge status={v.commercialStatus} type="commercial" />
                               </div>
                             </div>
-                            <div className="flex gap-1 shrink-0">
+                            <div className="flex gap-1 shrink-0 ml-auto">
                               <button onClick={() => openEditVariant(product.id, v)} className="p-1.5 text-amber-500 bg-amber-50 rounded-lg hover:bg-amber-100"><Edit3 className="w-3.5 h-3.5" /></button>
                               <button onClick={() => { setConfirmDelete({ isOpen: true, title: 'Eliminar Variante', message: `¿Eliminar "${v.name}"?`, onConfirm: async () => { await deleteVariant(product.id, v.id); await loadVariants(product.id); } }); }} className="p-1.5 text-red-500 bg-red-50 rounded-lg hover:bg-red-100"><Trash2 className="w-3.5 h-3.5" /></button>
                             </div>
@@ -364,7 +407,7 @@ export default function ProductsPage() {
           })}
         </div>
       ) : (
-        <EmptyState icon={Package} title="Sin productos" message="Crea el primer producto de tu catálogo" />
+        <EmptyState icon={Package} title="Sin productos" message={search || categoryId ? "Probá con otro nombre o categoría." : "Creá el primer producto de tu catálogo."} />
       )}
 
       {/* Product Modal */}
@@ -373,9 +416,10 @@ export default function ProductsPage() {
           <div className="bg-white rounded-3xl shadow-2xl w-full max-w-lg p-6 animate-in zoom-in duration-200 max-h-[90vh] overflow-y-auto">
             <div className="flex justify-between items-center mb-6 border-b pb-4">
               <h2 className="font-black text-xl tracking-tighter">{editingProduct ? 'Editar' : 'Nuevo'} Producto</h2>
-              <button onClick={() => setIsProductModal(false)} className="p-2 text-slate-400 hover:bg-slate-100 rounded-full"><X className="w-4 h-4" /></button>
+              <button onClick={() => { setIsProductModal(false); setPublicationError(''); }} className="p-2 text-slate-400 hover:bg-slate-100 rounded-full"><X className="w-4 h-4" /></button>
             </div>
             <form onSubmit={handleSaveProduct} className="space-y-4">
+              {publicationError && <p role="alert" className="text-sm text-amber-800">{publicationError}</p>}
               <div>
                 <label className="text-xs font-bold text-slate-400 uppercase mb-1 block">Nombre *</label>
                 <input value={productForm.name} onChange={e => setProductForm({ ...productForm, name: e.target.value })} className="w-full p-4 border border-slate-200 rounded-2xl bg-slate-50 outline-none focus:ring-2 focus:ring-rose-500 font-bold" required />
@@ -439,7 +483,7 @@ export default function ProductsPage() {
       {/* Variant Modal */}
       {isVariantModal && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[250] flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-md p-6 animate-in zoom-in duration-200">
+          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-md p-6 animate-in zoom-in duration-200 max-h-[90dvh] overflow-y-auto">
             <div className="flex justify-between items-center mb-6 border-b pb-4">
               <h2 className="font-black text-xl tracking-tighter">{editingVariant ? 'Editar' : 'Nueva'} Variante</h2>
               <button onClick={() => setIsVariantModal(false)} className="p-2 text-slate-400 hover:bg-slate-100 rounded-full"><X className="w-4 h-4" /></button>
@@ -464,11 +508,11 @@ export default function ProductsPage() {
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="text-xs font-bold text-slate-400 uppercase mb-1 block">Precio (₡)</label>
-                  <input type="number" value={variantForm.price} onChange={e => setVariantForm({ ...variantForm, price: e.target.value })} className="w-full p-3 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-rose-500" />
+                  <input type="number" min={editingLegging ? 1000 : undefined} placeholder={editingLegging ? "Usar precio base" : undefined} value={variantForm.price} onChange={e => setVariantForm({ ...variantForm, price: e.target.value })} className="w-full p-3 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-rose-500" />
                 </div>
                 <div>
                   <label className="text-xs font-bold text-slate-400 uppercase mb-1 block">Stock</label>
-                  <input type="number" min="0" step="1" value={variantForm.stock} onChange={e => setVariantForm({ ...variantForm, stock: e.target.value })} className="w-full p-3 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-rose-500" />
+                  <input type="number" min={Math.max(0, editingVariant?.reservedStock || 0)} step="1" value={variantForm.stock} onChange={e => setVariantForm({ ...variantForm, stock: e.target.value })} className="w-full p-3 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-rose-500" />
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-4">

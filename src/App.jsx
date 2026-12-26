@@ -43,6 +43,8 @@ import PricingPage from './pages/admin/PricingPage';
 import GiveawayAdminPage from './pages/admin/GiveawayAdminPage';
 import TilopayPilotPage from './pages/admin/TilopayPilotPage';
 
+const InventoryPage = React.lazy(() => import('./pages/admin/InventoryPage'));
+
 // ========================================
 // Layout: Storefront (public)
 // ========================================
@@ -91,9 +93,9 @@ function AdminLayout() {
   );
 
   return (
-    <div className="h-screen flex flex-col md:flex-row bg-slate-50 text-slate-900 font-sans overflow-hidden">
+    <div className="h-dvh flex flex-col md:has-[>.admin-rail]:flex-row bg-slate-50 text-slate-900 font-sans overflow-hidden">
       <AdminSidebar />
-      <main id="admin-content" className="flex-1 overflow-y-auto p-4 md:p-8">
+      <main id="admin-content" className="min-h-0 min-w-0 flex-1 overflow-y-auto p-4 md:p-8">
         <Outlet />
       </main>
     </div>
@@ -131,6 +133,7 @@ function ScrollToTop() {
 function GlobalMobileCartBar() {
   const { pathname } = useLocation();
   // Estas páginas integran la acción con el precio del checkout o la compra de la ficha.
+  if (matchPath('/admin/*', pathname)) return null;
   if (matchPath('/producto/:productId', pathname) || matchPath('/checkout', pathname)) return null;
   return <MobileCartBar />;
 }
@@ -170,6 +173,11 @@ export default function App() {
           <Route index element={<DashboardPage />} />
           <Route path="marcas" element={<BrandsPage />} />
           <Route path="categorias" element={<CategoriesPage />} />
+          <Route path="inventario" element={
+            <React.Suspense fallback={<p role="status">Cargando inventario…</p>}>
+              <InventoryPage />
+            </React.Suspense>
+          } />
           <Route path="productos" element={<ProductsPage />} />
           <Route path="precios" element={<PricingPage />} />
           <Route path="pedidos" element={<OrdersPage />} />
