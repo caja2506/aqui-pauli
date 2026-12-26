@@ -128,6 +128,26 @@ service cloud.firestore {
     match /discountBatches/{id} { allow read, write: if isAdmin(); }
     match /discountAttempts/{uid} { allow read, write: if false; }
 
+    // Ventas externas: solo el servidor puede registrar o anular y mover existencias.
+    match /admin_sales/{saleId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // Los costos posteriores quedan fuera del pedido del cliente y del catálogo.
+    match /admin_sale_costs/{key} {
+      allow read: if isAdmin();
+      allow create, update: if isAdmin()
+        && key.matches('(web|manual)_.+')
+        && request.resource.data.keys().hasOnly(['unitCosts', 'lineKeys', 'updatedAt', 'updatedBy'])
+        && request.resource.data.unitCosts is list
+        && request.resource.data.lineKeys is list
+        && request.resource.data.unitCosts.size() > 0
+        && request.resource.data.unitCosts.size() == request.resource.data.lineKeys.size()
+        && request.resource.data.updatedBy == request.auth.uid
+        && request.resource.data.updatedAt == request.time;
+    }
+
     // --- Pedidos ---
     match /orders/{orderId} {
       allow read: if request.auth != null
