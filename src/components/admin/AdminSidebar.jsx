@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, Tag, FolderTree, Package, ClipboardList, Boxes, ReceiptText, PackagePlus,
   Users, LogOut, Shield, ShoppingBag, ArrowLeft, Menu, X, Truck, Gift,
-  ChartColumn, Calculator, PanelLeftClose, PanelLeftOpen,
+  MessageCircle, ChartColumn, Calculator, PanelLeftClose, PanelLeftOpen,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useRole } from '../../contexts/RoleContext';
@@ -13,6 +13,7 @@ const NAV_ITEMS = [
   { to: '/admin/inventario', icon: Boxes, label: 'Inventario' },
   { to: '/admin/compras', icon: PackagePlus, label: 'Compras' },
   { to: '/admin/ventas', icon: ReceiptText, label: 'Ventas' },
+  { to: '/admin/asistente', icon: MessageCircle, label: 'Asistente' },
   { to: '/admin/consultas', icon: ChartColumn, label: 'Consultas' },
   { to: '/admin/marcas', icon: Tag, label: 'Marcas' },
   { to: '/admin/categorias', icon: FolderTree, label: 'Categorías' },

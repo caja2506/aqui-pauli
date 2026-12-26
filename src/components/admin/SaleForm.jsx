@@ -1,8 +1,9 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Check, ChevronDown, Plus, Search, Trash2, X } from 'lucide-react';
 import { useCollection } from '../../hooks/useCollection';
 import useInventory from '../../hooks/useInventory';
 import { inventoryRows, matchesInventorySearch, normalize, saleGroups, selectProducts } from '../../utils/inventory';
+import { chatRows } from '../../utils/chatMatch';
 import { costaRicaDate } from '../../utils/sales';
 import { saleChannels, salePayments } from '../../utils/saleOptions';
 import { getVariantPrice } from '../../utils/productPrice';
@@ -13,6 +14,7 @@ const panel = 'rounded-2xl border border-slate-200 bg-white p-4 sm:p-5';
 const field = 'block w-full min-w-0 max-w-full h-11 px-2.5 sm:px-3 mt-1 rounded-xl border border-slate-200 bg-white text-base sm:text-sm font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-rose-500';
 const label = 'block min-w-0 text-xs font-semibold text-slate-600';
 const link = 'inline-flex gap-1.5 items-center min-h-10 rounded-lg text-sm font-bold text-rose-700 hover:underline';
+const primary = 'bg-rose-600 text-white text-sm min-h-11 rounded-xl px-4 flex items-center gap-2 font-bold hover:bg-rose-700 disabled:opacity-50';
 const freeCount = n => n === 1 ? '1 libre' : n + ' libres';
 const keyOf = item => item.productId + '/' + item.variantId;
 const phone = value => {
@@ -109,7 +111,7 @@ function StockPicker({ products, categories, filter, setFilter, lines, onAdd, on
   </div>;
 }
 
-function Customer({ contacts, chosen, setChosen, newContact, setNewContact, duplicate }) {
+function Customer({ contacts, chosen, setChosen, newContact, setNewContact, duplicate, canCreate }) {
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(Boolean(chosen || newContact));
   const tokens = normalize(query).split(/\s+/);
@@ -156,13 +158,64 @@ function Customer({ contacts, chosen, setChosen, newContact, setNewContact, dupl
           </button>)}
           {!matches.length && <p className="py-2 text-sm text-slate-500">Sin coincidencias</p>}
         </div>
-        <button type="button" className={link} onClick={() => setNewContact({ displayName: query.trim(), phone: '', email: '' })}><Plus size={16}/> Crear contacto en CRM</button>
+        {canCreate && <button type="button" className={link} onClick={() => setNewContact({ displayName: query.trim(), phone: '', email: '' })}><Plus size={16}/> Crear contacto en CRM</button>}
       </>}
     </div>}
   </section>;
 }
 
-export default function SaleForm({ initial, onCancel, onSaved }) {
+function SaleReview({ review, saving, error, onBack, onConfirm }) {
+  const dialog = useRef(null);
+  useEffect(() => {
+    const node = dialog.current;
+    node.showModal();
+    return () => node.close();
+  }, []);
+  const { request, lines, customer, total } = review;
+  const known = request.items.filter(l => l.unitCost !== null);
+  const partial = known.length > 0 && known.length < lines.length;
+  const expense = known.reduce((n, l) => n + l.unitCost * l.quantity, 0);
+  const profit = known.reduce((n, l) => n + (l.price - l.unitCost) * l.quantity, 0);
+
+  return <dialog ref={dialog} aria-labelledby="sale-review" onCancel={e => saving ? e.preventDefault() : onBack()}
+    className="m-auto w-[min(34rem,94vw)] max-w-none max-h-[92dvh] rounded-2xl bg-white text-slate-900 shadow-xl backdrop:bg-slate-950/40">
+    <div className="flex max-h-[92dvh] flex-col text-sm">
+      <div className="min-h-0 overflow-y-auto overscroll-contain p-4">
+        <h2 id="sale-review" className="text-lg font-bold">Revisar venta</h2>
+        <p>{request.date.split('-').reverse().join('/')} · {saleChannels[request.channel]} · {salePayments[request.paymentMethod]}</p>
+        <p className="break-words mb-3">Cliente · {customer}</p>
+        {request.items.map((item, i) => <div key={keyOf(item)} className="border-t border-slate-100 py-3">
+          <div className="flex flex-wrap justify-between gap-2">
+            <b className="min-w-0 break-words">{item.quantity} × {lines[i].productName} · {lines[i].variantName}</b>
+            <b>{formatCRC(item.quantity * item.price)}</b>
+          </div>
+          <p className="text-xs text-slate-600 mt-1">Precio unitario {formatCRC(item.price)} · Costo unitario {item.unitCost === null ? 'pendiente' : formatCRC(item.unitCost)}</p>
+          <p className="text-xs text-slate-600">Existencias {item.expectedStock} → {item.expectedStock - item.quantity} · Reservadas {item.expectedReserved}</p>
+        </div>)}
+        <div className="space-y-1 border-t border-slate-100 pt-3 tabular-nums">
+          <div className="flex flex-wrap justify-between gap-1 font-bold text-base"><span>Total vendido</span><span>{formatCRC(total)}</span></div>
+          <div className="flex flex-wrap justify-between gap-1"><span>Costo{partial && ' parcial'}</span><b>{known.length ? formatCRC(expense) : 'Pendiente'}</b></div>
+          <div className="flex flex-wrap justify-between gap-1"><span>Ganancia bruta{partial && ' parcial'}</span><b>{known.length ? formatCRC(profit) : 'Pendiente'}</b></div>
+          {partial && <p className="text-xs text-amber-900">La ganancia solo incluye las líneas con costo conocido.</p>}
+          {request.notes && <p className="break-words">Nota interna · {request.notes}</p>}
+        </div>
+      </div>
+      <div className="border-t border-slate-100 p-4 space-y-2">
+        <p className="text-xs text-slate-600">Al confirmar se registra la venta y se descuentan las unidades del inventario. No se procesa ningún cobro.</p>
+        {error && <p role="alert" className="font-semibold text-red-700 break-words">{error}</p>}
+        <div className="flex justify-end gap-2 flex-wrap">
+          <button type="button" disabled={saving} className="min-h-11 px-2 font-semibold text-slate-600" onClick={onBack}>Editar</button>
+          <button type="button" disabled={saving} className={primary} onClick={onConfirm}
+            onKeyDown={e => { if (e.key === 'Enter') e.preventDefault(); }}>
+            <Check size={17}/>{saving ? 'Guardando…' : 'Confirmar venta'}
+          </button>
+        </div>
+      </div>
+    </div>
+  </dialog>;
+}
+
+export default function SaleForm({ initial, onCancel, onSaved, onBusyChange }) {
   const products = useCollection('products');
   const categories = useCollection('categories');
   const contacts = useCollection('crm_contacts');
@@ -170,23 +223,30 @@ export default function SaleForm({ initial, onCancel, onSaved }) {
   const inventory = useInventory(product ? [product] : []);
   const sources = [products, categories, contacts, inventory];
   if (sources.some(s => s.error)) return <div role="alert" className={panel}>No se pudieron cargar los datos de la venta.
-    <button className={link + ' mx-4'} onClick={() => sources.forEach(s => s.retry?.())}>Reintentar</button><button onClick={onCancel}>Volver</button></div>;
+    <button type="button" className={link + ' mx-4'} onClick={() => sources.forEach(s => s.retry?.())}>Reintentar</button>
+    <button type="button" onClick={onCancel}>{initial.chat ? 'Cancelar' : 'Volver'}</button></div>;
   if (sources.some(s => s.loading)) return <p role="status">Cargando productos y clientes…</p>;
   const row = product && inventoryRows([product], inventory.variants, [], { stock: 'free' }).find(r => r.variant.id === initial.variantId);
-  return <SaleEditor products={products.data} categories={categories.data} contacts={contacts.data} initial={initial}
-    first={row && asLine(row)} onCancel={onCancel} onSaved={onSaved}/>;
+  return <SaleEditor products={products.data} categories={categories.data} initial={initial}
+    contacts={initial.chat ? contacts.data.filter(c => !c.deleted) : contacts.data}
+    first={row && asLine(row)} onCancel={onCancel} onSaved={onSaved} onBusyChange={onBusyChange}/>;
 }
 
-function SaleEditor({ products, categories, contacts, first, initial, onCancel, onSaved }) {
+function SaleEditor({ products, categories, contacts, first, initial, onCancel, onSaved, onBusyChange }) {
+  const { chat } = initial;
   const [saleId] = useState(newSaleId);
-  const [date, setDate] = useState(costaRicaDate);
-  const [channel, setChannel] = useState('whatsapp');
-  const [paymentMethod, setPayment] = useState('sinpe');
-  const [chosen, setChosen] = useState(initial.contactId || '');
+  const [date, setDate] = useState(() => chat?.date || costaRicaDate());
+  const [channel, setChannel] = useState(chat ? chat.channel || '' : 'whatsapp');
+  const [paymentMethod, setPayment] = useState(chat ? chat.paymentMethod || '' : 'sinpe');
+  const [chosen, setChosen] = useState(chat?.contactId || initial.contactId || '');
   const [newContact, setNewContact] = useState(null);
   const [notes, setNotes] = useState('');
-  const [lines, setLines] = useState(() => first ? [first] : []);
-  const [picking, setPicking] = useState(!first);
+  const [review, setReview] = useState(null);
+  const [draft, setDraft] = useState(() => chat ? chat.items.map(item => ({
+    productId: item?.productId, variantId: item?.variantId, quantity: item?.quantity ?? '',
+    price: item?.unitPrice, unitCost: item?.unitCost ?? null,
+  })) : first ? [first] : []);
+  const [picking, setPicking] = useState(!draft.length);
   const [filter, setFilter] = useState({ group: 'licras', subcategory: '' });
   const [error, setError] = useState(initial.productId && !first ? 'La variante elegida ya no tiene unidades libres.' : '');
   const [saving, setSaving] = useState(false);
@@ -194,9 +254,31 @@ function SaleEditor({ products, categories, contacts, first, initial, onCancel, 
   const duplicate = newContact && contacts.find(c =>
     (phone(newContact.phone) && phone(c.phone) === phone(newContact.phone))
     || (normalize(newContact.email) && normalize(c.email) === normalize(newContact.email)));
-  const total = lines.reduce((n, l) => n + Number(l.price) * Number(l.quantity), 0);
   const costs = useCollection('admin_inventory_costs');
   const averages = useMemo(() => new Map(costs.data.map(c => [keyOf(c), c.averageCostCRC])), [costs.data]);
+  const selected = chat ? products.filter(p => !p.deleted && draft.some(l => l.productId === p.id)) : [];
+  const current = useInventory(selected);
+  let lines = review?.lines ?? draft;
+  if (chat && !review) {
+    if (current.loading) return <p role="status">Consultando existencias…</p>;
+    const rows = chatRows(selected, current.variants || {}, [], 'sale');
+    const matches = draft.map(l => rows.find(r => r.product.id === l.productId && r.variant.id === l.variantId));
+    const missing = matches.indexOf(undefined);
+    if (current.error || missing >= 0 || new Set(matches).size !== draft.length) return <div role="alert" className={panel}>
+      {current.error ? <button type="button" className={link} onClick={current.retry}>No se cargó el inventario. Reintentar</button>
+        : missing >= 0 ? `La variante de la línea ${missing + 1} ya no está disponible o no tiene unidades libres.`
+          : 'Hay una variante repetida. Agrupá sus unidades en una sola línea.'}
+      <p>Revisá el inventario antes de continuar con la venta.</p>
+      <button type="button" className={link} onClick={onCancel}>Cancelar</button>
+    </div>;
+    lines = matches.map((row, i) => {
+      const line = asLine(row);
+      return { ...line, quantity: draft[i].quantity, price: draft[i].price ?? line.price, unitCost: draft[i].unitCost,
+        expectedStock: row.physical, expectedReserved: row.reserved };
+    });
+  }
+  const total = lines.reduce((n, l) => n + Number(l.price) * Number(l.quantity), 0);
+  const incomplete = chat && lines.some(l => !Number(l.quantity) || !Number(l.price));
   const today = costaRicaDate();
   // null aún admite sugerencia. Si se borra el campo, conservarlo en blanco.
   function effectiveCost(line) {
@@ -208,52 +290,72 @@ function SaleEditor({ products, categories, contacts, first, initial, onCancel, 
   const complete = lines.length && lines.every(l => effectiveCost(l) !== '');
   const expense = lines.reduce((n, l) => n + Number(effectiveCost(l)) * Number(l.quantity), 0);
 
-  function edit(line, key, value) {
-    setLines(lines.map(l => l === line ? { ...l, [key]: value } : l));
+  function edit(index, key, value) {
+    setDraft(draft.map((line, i) => i === index ? { ...line, [key]: value } : line));
   }
-  async function submit(e) {
+  function submit(e) {
     e.preventDefault();
-    if (inFlight.current || !lines.length) return;
-    if (duplicate || (chosen && !contacts.some(c => c.id === chosen))) {
+    if (review || inFlight.current || !lines.length) return;
+    const customer = chosen && contacts.find(c => c.id === chosen);
+    if (duplicate || (chosen && !customer)) {
       setError('Revisá el cliente seleccionado en el CRM.');
       return;
     }
+    const request = {
+      action: 'create', saleId, date, channel, paymentMethod, notes: notes.trim(),
+      ...(chosen ? { contactId: chosen } : {}), ...(newContact ? { newContact } : {}),
+      items: lines.map(l => ({
+        productId: l.productId, variantId: l.variantId, quantity: Number(l.quantity), price: Number(l.price),
+        unitCost: effectiveCost(l) === '' ? null : Number(effectiveCost(l)),
+        ...(chat ? { expectedStock: l.expectedStock, expectedReserved: l.expectedReserved } : {}),
+      })),
+    };
+    if (!chat) return save(request);
+    if (!Object.hasOwn(saleChannels, channel) || channel === 'web' || !Object.hasOwn(salePayments, paymentMethod)) {
+      return setError('Elegí el canal y el medio de pago.');
+    }
+    if (request.items.some(l => !Number.isSafeInteger(l.quantity) || l.quantity < 1 || l.quantity > l.expectedStock - l.expectedReserved
+      || !Number.isSafeInteger(l.price) || l.price < 1)) return setError('Revisá las cantidades, existencias y precios.');
+    setError('');
+    setReview({ request, lines, total, customer: customer ? contactName(customer) : 'Sin cliente' });
+  }
+
+  async function save(request) {
+    if (inFlight.current) return;
     inFlight.current = true;
+    onBusyChange?.(true);
     setSaving(true);
     setError('');
     try {
-      const result = await manageSale({
-        action: 'create', saleId, date, channel, paymentMethod, notes: notes.trim(),
-        ...(chosen ? { contactId: chosen } : {}), ...(newContact ? { newContact } : {}),
-        items: lines.map(l => ({
-          productId: l.productId, variantId: l.variantId, quantity: Number(l.quantity), price: Number(l.price),
-          unitCost: effectiveCost(l) === '' ? null : Number(effectiveCost(l)),
-        })),
-      });
-      onSaved(result, date);
+      const result = await manageSale(request);
+      onSaved(result, request.date);
     } catch (err) {
       setError(saleError(err));
       inFlight.current = false;
       setSaving(false);
+    } finally {
+      onBusyChange?.(false);
     }
   }
 
   // Enter en el buscador o en un dato del cliente no debe registrar una venta.
-  return <form onSubmit={submit} className="mx-auto max-w-4xl" onKeyDown={event => {
+  const editor = <form onSubmit={submit} className="mx-auto max-w-4xl" onKeyDown={event => {
     if (event.key === 'Enter' && event.target.tagName === 'INPUT') event.preventDefault();
   }}>
-    <button className={link} type="button" disabled={saving} onClick={onCancel}><ArrowLeft size={16}/> Volver a Ventas</button>
-    <h1 className="font-black text-2xl tracking-tight mt-1">Nueva venta</h1>
+    {!chat && <button className={link} type="button" disabled={saving} onClick={onCancel}><ArrowLeft size={16}/> Volver a Ventas</button>}
+    <h1 className="font-black text-2xl tracking-tight mt-1">{chat ? 'Editar venta' : 'Nueva venta'}</h1>
     <p className="mt-1 mb-5 text-sm text-slate-600">Registrá una venta ya cobrada fuera de la tienda. El pedido web se cuenta automáticamente.</p>
     <fieldset disabled={saving} className="min-w-0 space-y-4">
       <div className={panel + ' grid grid-cols-2 gap-3 sm:grid-cols-3'}>
         <label className={label}>Canal
-          <select className={field} value={channel} onChange={e => setChannel(e.target.value)}>
+          <select className={field} required value={channel} onChange={e => setChannel(e.target.value)}>
+            {chat && <option value="">Elegí un canal</option>}
             {Object.entries(saleChannels).filter(([id]) => id !== 'web').map(([id, text]) => <option key={id} value={id}>{text}</option>)}
           </select>
         </label>
         <label className={label}>Pago recibido
-          <select className={field} value={paymentMethod} onChange={e => setPayment(e.target.value)}>
+          <select className={field} required value={paymentMethod} onChange={e => setPayment(e.target.value)}>
+            {chat && <option value="">Elegí el pago</option>}
             {Object.entries(salePayments).map(([id, text]) => <option key={id} value={id}>{text}</option>)}
           </select>
         </label>
@@ -263,42 +365,49 @@ function SaleEditor({ products, categories, contacts, first, initial, onCancel, 
       </div>
       <div className={panel}>
         <h2 className="font-bold mb-2">Productos vendidos</h2>
-        {lines.map(line => <div key={keyOf(line)} className="border-b border-slate-100 py-3">
+        {lines.map((line, i) => <div key={keyOf(line)} className="border-b border-slate-100 py-3">
           <div className="flex items-center justify-between gap-2 mb-3">
-            <div><div className="font-bold text-sm break-words">{line.productName}</div>
-              <div className="text-xs text-slate-600">{line.variantName} · {freeCount(line.free)} al agregar</div></div>
+            <div className="min-w-0 break-words"><div className="font-bold text-sm">{line.productName}</div>
+              <div className="text-xs text-slate-600">{line.variantName} · {freeCount(line.free)}{!chat && ' al agregar'}</div></div>
             <button type="button" aria-label={'Quitar ' + line.productName + ' ' + line.variantName}
-              className="p-2 text-slate-500 rounded-xl hover:bg-red-50 hover:text-red-700" onClick={() => setLines(lines.filter(l => l !== line))}><Trash2 size={17}/></button>
+              className="p-2 text-slate-500 rounded-xl hover:bg-red-50 hover:text-red-700" onClick={() => setDraft(draft.filter((_, j) => i !== j))}><Trash2 size={17}/></button>
           </div>
-          <div className="grid grid-cols-[0.8fr_1.3fr_1.3fr] items-end gap-2 sm:gap-4">
-            <label className={label}>Cantidad<input className={field} type="number" inputMode="numeric" required min="1" max={Math.min(line.free,9999)} step="1" value={line.quantity} onChange={e => edit(line, 'quantity', e.target.value)}/></label>
-            <label className={label}>Precio unit. (₡)<input className={field} type="number" inputMode="numeric" required min="1" max="1000000000" step="1" value={line.price} onChange={e => edit(line, 'price', e.target.value)}/></label>
-            <label className={label}>Costo unit. (₡)<input className={field} type="number" inputMode="numeric" placeholder="Opcional" min="0" max="1000000000" step="1" value={effectiveCost(line)} onChange={e => edit(line, 'unitCost', e.target.value)}/></label>
+          <div className={'grid items-end gap-2 sm:gap-4 ' + (chat ? 'grid-cols-2 sm:grid-cols-3' : 'grid-cols-[0.8fr_1.3fr_1.3fr]')}>
+            <label className={label + (chat ? ' col-span-2 sm:col-span-1' : '')}>Cantidad<input className={field} type="number" inputMode="numeric" required min="1" max={Math.min(line.free,9999)} step="1" value={line.quantity} onChange={e => edit(i, 'quantity', e.target.value)}/></label>
+            <label className={label}>Precio unit. (₡)<input className={field} type="number" inputMode="numeric" required min="1" max="1000000000" step="1" value={line.price} onChange={e => edit(i, 'price', e.target.value)}/></label>
+            <label className={label}>Costo unit. (₡)<input className={field} type="number" inputMode="numeric" placeholder="Opcional" min="0" max="1000000000" step="1" value={effectiveCost(line)} onChange={e => edit(i, 'unitCost', e.target.value)}/></label>
           </div>
+          {chat && draft[i].price == null && line.price && <p className="text-xs text-slate-600 mt-2">Precio sugerido del catálogo. Revisá el monto cobrado.</p>}
+          {chat && Number(line.quantity) > line.free && <p role="alert" className="text-sm text-red-700 mt-2">No hay suficientes unidades libres. Revisá la cantidad.</p>}
           {line.unitCost === null && effectiveCost(line) !== '' &&
             <p className="text-xs text-slate-600 mt-2">Costo promedio sugerido, redondeado al colón. Podés cambiarlo.</p>}
         </div>)}
         {(picking || !lines.length) ? <StockPicker filter={filter} setFilter={setFilter} products={products} categories={categories} lines={lines}
-          onAdd={line => { setLines([...lines, line]); setPicking(false); setError(''); }} onClose={() => setPicking(false)}/> :
+          onAdd={line => { setDraft([...draft, chat ? { ...line, quantity: '', price: null } : line]); setPicking(false); setError(''); }} onClose={() => setPicking(false)}/> :
           lines.length < 50 && <button className={link + ' mt-1'} type="button" onClick={() => setPicking(true)}><Plus size={16}/> Agregar otro producto</button>}
       </div>
-      <Customer contacts={contacts} chosen={chosen} setChosen={setChosen} newContact={newContact} setNewContact={setNewContact} duplicate={duplicate}/>
+      <Customer contacts={contacts} chosen={chosen} setChosen={setChosen} newContact={newContact} setNewContact={setNewContact} duplicate={duplicate} canCreate={!chat}/>
       <details className={panel}>
         <summary className="font-bold text-sm cursor-pointer">Nota interna (opcional)</summary>
         <textarea aria-label="Nota interna" className={field + ' h-20! py-2'} maxLength={500} value={notes} onChange={e => setNotes(e.target.value)}/>
       </details>
       <div className={panel + ' space-y-3'}>
-        <div className="flex justify-between items-baseline"><span className="font-semibold text-sm">Total vendido</span><b className="text-2xl">{formatCRC(total)}</b></div>
-        <div className="flex justify-between text-sm gap-2"><span>Ganancia bruta</span><b>{complete ? formatCRC(total - expense) : 'Costo pendiente'}</b></div>
+        <div className="flex flex-wrap justify-between items-baseline"><span className="font-semibold text-sm">Total vendido</span><b className="text-2xl">{incomplete ? '—' : formatCRC(total)}</b></div>
+        <div className="flex flex-wrap justify-between text-sm gap-2"><span>Ganancia bruta</span><b>{incomplete ? '—' : complete ? formatCRC(total - expense) : 'Costo pendiente'}</b></div>
         <p className="text-xs text-slate-600">Al guardar se descuentan las unidades del inventario. No se procesa ningún cobro ni se envían mensajes.</p>
-        {error && <p role="alert" className="text-red-700 font-semibold text-sm">{error}</p>}
+        {error && !review && <p role="alert" className="text-red-700 font-semibold text-sm">{error}</p>}
         <div className="flex flex-wrap gap-2 justify-end">
           <button type="button" className="px-3 font-semibold text-sm min-h-11 text-slate-600" onClick={onCancel}>Cancelar</button>
-          <button disabled={saving || !lines.length} className="bg-rose-600 text-white text-sm min-h-11 rounded-xl px-4 flex items-center gap-2 font-bold hover:bg-rose-700 disabled:opacity-50">
-            <Check size={17}/>{saving ? 'Guardando…' : 'Registrar venta'}
+          <button type="submit" disabled={saving || !lines.length} className={primary}>
+            <Check size={17}/>{saving ? 'Guardando…' : chat ? 'Revisar venta' : 'Registrar venta'}
           </button>
         </div>
       </div>
     </fieldset>
   </form>;
+  return <>
+    {editor}
+    {review && <SaleReview review={review} saving={saving} error={error}
+      onBack={() => { setReview(null); setError(''); }} onConfirm={() => save(review.request)}/>}
+  </>;
 }

@@ -4,6 +4,7 @@ import { calculatePurchase, costId, averageCost } from '../../../functions/lib/p
 import { useCollection } from '../../hooks/useCollection';
 import useInventory from '../../hooks/useInventory';
 import { inventoryRows, matchesInventorySearch, saleGroups, selectProducts } from '../../utils/inventory';
+import { chatRows } from '../../utils/chatMatch';
 import { costaRicaDate } from '../../utils/sales';
 import { managePurchase, newPurchaseId, purchaseError } from '../../services/purchaseService';
 
@@ -122,7 +123,7 @@ function Summary({ totals }) {
   </div>;
 }
 
-function Confirmation({ review, onBack, onSaved }) {
+function Confirmation({ review, onBack, onSaved, onBusyChange, chat }) {
   const dialog = useRef(null);
   const inFlight = useRef(false);
   const [saving, setSaving] = useState(false);
@@ -137,6 +138,7 @@ function Confirmation({ review, onBack, onSaved }) {
   async function confirm() {
     if (inFlight.current) return;
     inFlight.current = true;
+    onBusyChange?.(true);
     setSaving(true);
     setError('');
     try {
@@ -146,6 +148,8 @@ function Confirmation({ review, onBack, onSaved }) {
       setError(purchaseError(err));
       inFlight.current = false;
       setSaving(false);
+    } finally {
+      onBusyChange?.(false);
     }
   }
 
@@ -160,17 +164,22 @@ function Confirmation({ review, onBack, onSaved }) {
             <b className="min-w-0 break-words">{line.quantity} × {line.productName} · {line.variantName}</b>
             <b className="text-right">{colones(totals.items[i].lineTotalCRC)}</b>
           </div>
+          {chat && <p className="text-xs text-slate-600">Costo en factura por unidad {request.currency === 'USD'
+            ? 'US$ ' + dollars(line.unitCost) : colones(line.unitCost)}
+            {line.needsCost && ' · Costo anterior ' + colones(line.openingCostCRC)}</p>}
           <p className="mt-1 text-xs text-slate-600">Existencias {line.expectedStock} → {line.expectedStock + Number(line.quantity)}
             {' · '}Costo final por unidad {colones(totals.items[i].unitCostCRC)} · Nuevo promedio {colones(line.average)}</p>
         </div>)}
         <div className="border-t border-slate-100 pt-3"><Summary totals={totals}/></div>
+        {chat && request.notes && <p className="mt-2 text-sm break-words">Nota interna · {request.notes}</p>}
       </div>
       <div className="border-t border-slate-100 p-4 space-y-2">
         <p className="text-xs text-slate-600">Al confirmar se suman las unidades al inventario. Se mantienen las reservas y la visibilidad de los productos.</p>
         {error && <p role="alert" className="text-sm font-semibold text-red-700">{error}</p>}
         <div className="flex justify-end gap-2 flex-wrap">
           <button type="button" disabled={saving} className="min-h-11 px-2 text-sm font-semibold text-slate-600" onClick={onBack}>Editar</button>
-          <button type="button" disabled={saving} className={primary} onClick={confirm}>
+          <button type="button" disabled={saving} className={primary} onClick={confirm}
+            onKeyDown={e => { if (chat && e.key === 'Enter') e.preventDefault(); }}>
             <Check size={17}/>{saving ? 'Guardando…' : 'Confirmar recepción'}
           </button>
         </div>
@@ -179,7 +188,7 @@ function Confirmation({ review, onBack, onSaved }) {
   </dialog>;
 }
 
-export default function PurchaseForm({ suppliers, costs, initial, onSaved, onCancel, onNewSupplier }) {
+export default function PurchaseForm({ suppliers, costs, initial, onSaved, onCancel, onNewSupplier, onBusyChange }) {
   const products = useCollection('products');
   const categories = useCollection('categories');
   const product = products.data.find(p => p.id === initial?.productId && !p.deleted);
@@ -187,33 +196,58 @@ export default function PurchaseForm({ suppliers, costs, initial, onSaved, onCan
   const sources = [products, categories, inventory];
   if (sources.some(s => s.error)) return <div className={panel} role="alert">No se pudo cargar el inventario.
     <button type="button" className={link + ' mx-4'} onClick={() => sources.forEach(s => s.retry?.())}>Reintentar</button>
-    <button type="button" onClick={onCancel}>Volver</button>
+    <button type="button" onClick={onCancel}>{initial?.chat ? 'Cancelar' : 'Volver'}</button>
   </div>;
   if (sources.some(s => s.loading)) return <p role="status">Cargando productos…</p>;
   const row = product && initial.variantId && purchaseRows([product], inventory.variants).find(r => r.variant.id === initial.variantId);
-  return <PurchaseEditor products={products.data} categories={categories.data} suppliers={suppliers} costs={costs}
-    initial={initial || {}} first={row && asLine(row)} onSaved={onSaved} onCancel={onCancel} onNewSupplier={onNewSupplier}/>;
+  return <PurchaseEditor products={products.data} categories={categories.data} costs={costs}
+    suppliers={initial?.chat ? suppliers.filter(s => !s.deleted && s.name) : suppliers}
+    initial={initial || {}} first={row && asLine(row)} onSaved={onSaved} onCancel={onCancel}
+    onNewSupplier={onNewSupplier} onBusyChange={onBusyChange}/>;
 }
 
-function PurchaseEditor({ products, categories, suppliers, costs, initial, first, onSaved, onCancel, onNewSupplier }) {
+function PurchaseEditor({ products, categories, suppliers, costs, initial, first, onSaved, onCancel, onNewSupplier, onBusyChange }) {
+  const { chat } = initial;
   const [purchaseId] = useState(newPurchaseId);
-  const [date, setDate] = useState(costaRicaDate);
+  const [date, setDate] = useState(() => chat?.date || costaRicaDate());
   const [selection, setSelection] = useState(null);
-  const [invoice, setInvoice] = useState('');
-  const [currency, setCurrency] = useState('CRC');
-  const [rate, setRate] = useState('');
-  const [chargeFields, setChargeFields] = useState({
-    freight: { amount: '', currency: 'CRC' }, other: { amount: '', currency: 'CRC' },
-  });
+  const [invoice, setInvoice] = useState(chat?.invoice ?? '');
+  const [currency, setCurrency] = useState(chat?.currency ?? 'CRC');
+  const [rate, setRate] = useState(chat?.exchangeRate ?? '');
+  const [chargeFields, setChargeFields] = useState(() => Object.fromEntries(Object.keys(chargeLabels).map(key =>
+    [key, { amount: chat?.[key]?.amount ?? '', currency: chat?.[key]?.currency ?? 'CRC' }])));
   const [notes, setNotes] = useState('');
-  const [lines, setLines] = useState(() => first ? [first] : []);
-  const [picking, setPicking] = useState(!first);
+  const [draft, setDraft] = useState(() => chat ? chat.items.map(item => ({
+    productId: item?.productId, variantId: item?.variantId, quantity: item?.quantity ?? '',
+    unitCost: item?.unitCost ?? item?.unitPrice ?? '', openingCostCRC: item?.openingCostCRC ?? '',
+  })) : first ? [first] : []);
+  const [picking, setPicking] = useState(!draft.length);
   const [filter, setFilter] = useState({ group: initial.productId ? 'all' : 'licras', subcategory: '', model: initial.productId, query: '' });
   const [error, setError] = useState(initial.variantId && !first ? 'La variante seleccionada ya no está disponible para compras.' : '');
   const [review, setReview] = useState(null);
   const averages = useMemo(() => new Map(costs.map(c => [c.id, c.averageCostCRC])), [costs]);
+  const selected = chat ? products.filter(p => !p.deleted && draft.some(l => l.productId === p.id)) : [];
+  const current = useInventory(selected);
+  // Mantener la foto revisada mientras cambia el inventario, incluso durante el envío.
+  let lines = review?.lines ?? draft;
+  if (chat && !review) {
+    if (current.loading) return <p role="status">Consultando existencias…</p>;
+    const rows = chatRows(selected, current.variants || {}, [], 'purchase');
+    const matches = draft.map(l => rows.find(r => r.product.id === l.productId && r.variant.id === l.variantId));
+    const missing = matches.indexOf(undefined);
+    if (current.error || missing >= 0 || new Set(matches).size !== draft.length) return <div role="alert" className={panel}>
+      {current.error ? <button type="button" className={link} onClick={current.retry}>No se cargó el inventario. Reintentar</button>
+        : missing >= 0 ? `La variante de la línea ${missing + 1} ya no está disponible para compras.`
+          : 'Hay una variante repetida. Agrupá sus unidades en una sola línea.'}
+      <p>Revisá el inventario antes de continuar con la compra.</p>
+      <button type="button" className={link} onClick={onCancel}>Cancelar</button>
+    </div>;
+    lines = matches.map((row, i) => ({ ...asLine(row), quantity: draft[i].quantity,
+      unitCost: draft[i].unitCost, openingCostCRC: draft[i].openingCostCRC }));
+  }
   // Un proveedor recién creado reemplaza la selección sin perder lo ya digitado.
-  const supplierId = selection && selection.initial === initial.supplierId ? selection.id : initial.supplierId || '';
+  const initialSupplier = chat?.supplierId ?? initial.supplierId;
+  const supplierId = selection && selection.initial === initialSupplier ? selection.id : initialSupplier || '';
   const supplier = suppliers.find(s => s.id === supplierId);
   const detail = lines.map(line => {
     const id = costId(line.productId, line.variantId);
@@ -240,7 +274,7 @@ function PurchaseEditor({ products, categories, suppliers, costs, initial, first
   }
 
   function edit(index, key, value) {
-    setLines(lines.map((line, i) => i === index ? { ...line, [key]: value } : line));
+    setDraft(draft.map((line, i) => i === index ? { ...line, [key]: value } : line));
   }
   function editCharge(key, patch) {
     setChargeFields({ ...chargeFields, [key]: { ...chargeFields[key], ...patch } });
@@ -274,21 +308,23 @@ function PurchaseEditor({ products, categories, suppliers, costs, initial, first
       if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault();
     }}>
       <div>
-        <button type="button" className={link} onClick={onCancel}><ArrowLeft size={16}/> Volver a Compras</button>
-        <h1 className="font-black text-2xl tracking-tight mt-1">Nueva compra</h1>
+        {!chat && <button type="button" className={link} onClick={onCancel}><ArrowLeft size={16}/> Volver a Compras</button>}
+        <h1 className="font-black text-2xl tracking-tight mt-1">{chat ? 'Editar compra' : 'Nueva compra'}</h1>
         <p className="text-sm mt-1 text-slate-600">Registrá la mercadería recibida y su costo.</p>
       </div>
       <section className={panel + ' grid grid-cols-2 gap-3 items-end ' + (currency === 'USD' ? 'md:grid-cols-4' : 'sm:grid-cols-3')}>
         <div className="min-w-0 col-span-full">
           <div className="flex items-center justify-between gap-2">
             <label htmlFor="purchase-supplier" className={label}>Proveedor</label>
-            <button type="button" className={link} onClick={onNewSupplier}><Plus size={16}/> Nuevo proveedor</button>
+            {!chat && <button type="button" className={link} onClick={onNewSupplier}><Plus size={16}/> Nuevo proveedor</button>}
           </div>
           <select id="purchase-supplier" className={field + ' truncate'} required value={supplier ? supplier.id : ''}
-            onChange={e => setSelection({ initial: initial.supplierId, id: e.target.value })}>
+            onChange={e => setSelection({ initial: initialSupplier, id: e.target.value })}>
             <option value="">Elegí un proveedor</option>
             {suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
+          {chat && !suppliers.length && <p role="alert" className="text-sm text-amber-900">Primero agregá un proveedor en Compras.</p>}
+          {chat && suppliers.length > 0 && supplierId && !supplier && <p role="alert" className="text-sm text-amber-900">El proveedor ya no está disponible. Elegí otro.</p>}
         </div>
         <label className={label + ' col-span-2 sm:col-span-1'}>Fecha de compra
           <input type="date" required className={field} max={costaRicaDate()} value={date} onChange={e => setDate(e.target.value)}/>
@@ -310,11 +346,11 @@ function PurchaseEditor({ products, categories, suppliers, costs, initial, first
           <div className="flex gap-2 justify-between items-center">
             <div className="min-w-0 break-words">
               <b className="block text-sm">{line.productName} · {line.variantName}</b>
-              <span className="block text-xs text-slate-600">Existencias al agregar {line.expectedStock}
+              <span className="block text-xs text-slate-600">{chat ? 'Existencias' : 'Existencias al agregar'} {line.expectedStock}
                 {line.reserved > 0 && ' · Reservadas ' + line.reserved}</span>
             </div>
             <button className="rounded-xl p-2.5 text-slate-500 hover:text-red-700 hover:bg-red-50" type="button"
-              aria-label={'Quitar ' + line.productName + ' ' + line.variantName} onClick={() => setLines(lines.filter((_, j) => j !== i))}><Trash2 size={17}/></button>
+              aria-label={'Quitar ' + line.productName + ' ' + line.variantName} onClick={() => setDraft(draft.filter((_, j) => j !== i))}><Trash2 size={17}/></button>
           </div>
           <div className="grid grid-cols-[1fr_1.65fr] gap-2 items-end sm:grid-cols-3">
             <label className={label}>Cantidad
@@ -332,7 +368,7 @@ function PurchaseEditor({ products, categories, suppliers, costs, initial, first
           {line.needsCost && <p className="text-xs text-amber-900">Falta el costo de las existencias anteriores para calcular el promedio.</p>}
         </div>)}
         {picking || !lines.length ? <VariantPicker products={products} categories={categories} lines={lines} filter={filter} setFilter={setFilter}
-          onClose={() => setPicking(false)} onAdd={line => { setLines([...lines, line]); setPicking(false); setError(''); }}/> :
+          onClose={() => setPicking(false)} onAdd={line => { setDraft([...draft, chat ? { ...line, quantity: '' } : line]); setPicking(false); setError(''); }}/> :
           lines.length < 50 ? <button type="button" className={link + ' mt-1'} onClick={() => setPicking(true)}><Plus size={16}/> Agregar otro producto</button> :
             <p className="pt-3 text-sm text-slate-600">Llegaste a 50 variantes en esta compra.</p>}
       </section>
@@ -366,6 +402,6 @@ function PurchaseEditor({ products, categories, suppliers, costs, initial, first
         </div>
       </section>
     </form>
-    {review && <Confirmation review={review} onBack={() => setReview(null)} onSaved={onSaved}/>}
+    {review && <Confirmation review={review} onBack={() => setReview(null)} onSaved={onSaved} onBusyChange={onBusyChange} chat={chat}/>}
   </>;
 }
