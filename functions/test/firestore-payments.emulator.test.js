@@ -367,6 +367,25 @@ describe("reglas de pagos (Firestore Emulator)", { skip: !process.env.FIRESTORE_
     await assertSucceeds(sdk.getDoc(sdk.doc(d, "orders/guest-order/items/item_0")));
   });
 
+  test("compras, costos y proveedores privados, sin escrituras de navegador", async () => {
+    const admin = db("admin");
+    for (const name of ["admin_suppliers", "admin_purchases", "admin_inventory_costs", "admin_purchase_invoices"]) {
+      const key = name + "/sample";
+      await env.withSecurityRulesDisabled(async ctx => {
+        await sdk.setDoc(sdk.doc(ctx.firestore(), key), { private: true });
+      });
+      for (const client of [admin, db("owner"), env.unauthenticatedContext().firestore()]) {
+        const check = client === admin && name !== "admin_purchase_invoices" ? assertSucceeds : assertFails;
+        const ref = sdk.doc(client, key);
+        await check(sdk.getDoc(ref));
+        await check(sdk.getDocs(sdk.collection(client, name)));
+        await assertFails(sdk.setDoc(sdk.doc(client, name + "/inventado"), { value: 1 }));
+        await assertFails(sdk.updateDoc(ref, { private: false }));
+        await assertFails(sdk.deleteDoc(ref));
+      }
+    }
+  });
+
   test("ventas y costos son privados y ni el admin escribe ventas directamente", async () => {
     const admin = db("admin");
     const sale = "admin_sales/one";
