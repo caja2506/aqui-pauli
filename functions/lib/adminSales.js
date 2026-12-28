@@ -97,7 +97,8 @@ async function checkDuplicate(tx, contacts, { email, phone }) {
 // La fecha de una venta atrasada nunca desplaza una compra más reciente.
 async function contactChange({ db, tx, sale, saleId, newContact, action, now, crmDefaults }) {
   if (!sale.contactId || action === "cancel") return null;
-  const voiding = action === "void";
+  const correcting = action === "reopen";
+  const voiding = action === "void" || correcting;
   const contacts = db.collection("crm_contacts");
   const ref = contacts.doc(sale.contactId);
   const existing = await tx.get(ref);
@@ -105,7 +106,7 @@ async function contactChange({ db, tx, sale, saleId, newContact, action, now, cr
     if (existing.exists) conflict("Este contacto ya existe.");
     await checkDuplicate(tx, contacts, newContact);
   } else if (!existing.exists) {
-    if (voiding) return null; // No recrear un contacto eliminado por el administrador.
+    if (voiding || (action === "collect" && sale.stockDeducted)) return null; // No recrear contactos eliminados.
     conflict("El cliente ya no está en el CRM. Volvé a seleccionarlo.");
   }
 
@@ -152,11 +153,15 @@ async function contactChange({ db, tx, sale, saleId, newContact, action, now, cr
     update.lastExternalOrderDate = last === old.previousWebOrderDate ? "" : last;
   }
 
-  const interaction = ref.collection("interactions").doc("sale_" + saleId + (voiding ? "_void" : "_paid"));
+  // Cada nuevo cobro o corrección tiene un asiento propio. Los reintentos
+  // de la misma revisión no pueden sumar compras ni sobrescribir el historial.
+  const suffix = correcting ? "_pending" : voiding ? "_void" : "_paid";
+  const revision = sale.paymentRevision ?? 0;
+  const interaction = ref.collection("interactions").doc("sale_" + saleId + suffix + (revision ? "_" + revision : ""));
   return {
     ref, interaction, customer, patch: newContact ? { ...old, ...update } : update,
-    event: { type: voiding ? "anulacion" : "compra", saleId, channel: sale.channel, createdAt: now,
-      amount: delta * sale.total, description: voiding ? "Venta externa anulada" : "Venta externa registrada",
+    event: { type: correcting ? "correccion_pago" : voiding ? "anulacion" : "compra", saleId, channel: sale.channel, createdAt: now,
+      amount: delta * sale.total, description: correcting ? "Pago corregido a pendiente" : voiding ? "Venta externa anulada" : "Venta externa registrada",
       metadata: { date: sale.date, paymentMethod: sale.paymentMethod } },
   };
 }
@@ -197,11 +202,11 @@ async function stockChange(db, tx, line, action) {
 }
 
 // Las etapas de preparación y entrega nunca acreditan dinero. El estado financiero
-// solo cambia por cobro, cancelación de una reserva o anulación de una venta.
+// solo cambia por cobro, corrección, cancelación o anulación.
 function transition(sale, data, today, now, uid) {
   const { action, orderStatus, expectedOrderStatus, paymentMethod, date } = data;
   if (!sale) throw new HttpsError("not-found", "Pedido no encontrado.");
-  if (sale.version !== 1) conflict("Revisá la versión de este pedido.");
+  if (sale.version !== 1 || sale.archivedAsTest || sale.channel === "web") conflict("Este pedido no admite cambios manuales.");
   const paid = sale.status === "completed";
   const pending = sale.status === "pending";
   const current = sale.orderStatus ?? (paid ? "pagado" : "pendiente_pago");
@@ -215,13 +220,33 @@ function transition(sale, data, today, now, uid) {
     if (current !== expectedOrderStatus) conflict("El estado del pedido cambió. Actualizá la lista.");
     return { orderStatus, stageUpdatedBy: uid, stageUpdatedAt: now };
   }
+  // Los registros anteriores a esta funcionalidad comienzan en la revisión cero.
+  // Solo los clientes antiguos pueden omitirla al operar sobre esa primera versión.
+  const revision = sale.paymentRevision ?? 0;
+  const expected = data.expectedPaymentRevision === undefined && action !== "reopen" ? 0 : data.expectedPaymentRevision;
+  if (!whole(expected, 0, Number.MAX_SAFE_INTEGER - 1)) invalid("Revisá la versión del pago.");
+  if (!whole(revision, 0, Number.MAX_SAFE_INTEGER - 1)) conflict("Revisá la versión de este pedido.");
+  if (action === "void" && sale.status === "voided") return null;
+  if (action === "cancel" && sale.status === "cancelled") return null;
+  if (action === "reopen" && pending && sale.stockDeducted && expected + 1 === revision) return null;
+  if (action === "collect" && paid && sale.collectedAt && sale.date === date && sale.paymentMethod === paymentMethod
+      && (expected + 1 === revision || (expected === 0 && revision === 0))) return null;
+  if (expected !== revision) conflict("El pago cambió en otra sesión. Revisá el pedido antes de continuar.");
   if (action === "void") {
-    if (sale.status === "voided") return null;
     if (!paid) conflict("Solo se puede anular una venta cobrada.");
     return { status: "voided", orderStatus: "cancelado", voidedAt: now, voidedBy: uid };
   }
-  if (action === "cancel" && sale.status === "cancelled") return null;
-  if (action === "collect" && paid && sale.collectedAt && sale.date === date && sale.paymentMethod === paymentMethod) return null;
+  if (action === "reopen") {
+    if (!paid || !paidStages.includes(current)) conflict("Solo se puede corregir un pedido manual pagado.");
+    const orderDate = sale.orderDate || sale.date;
+    validatePayment({ date: orderDate, paymentMethod: sale.paymentMethod }, today);
+    // Corregir el pago no devuelve mercadería ni altera el envío. No convertir
+    // en reserva una unidad ya descontada, incluso si el pedido fue entregado.
+    return { status: "pending", orderDate, date: orderDate, stockDeducted: true,
+      orderStatus: deliveryStages.includes(current) ? current : "pendiente_pago",
+      paymentRevision: revision + 1, reopenedAt: now, reopenedBy: uid,
+      collectedAt: null, collectedBy: null };
+  }
   if (!pending || !unpaidStages.includes(current) || !sale.orderDate || sale.orderDate !== sale.date) {
     conflict("El pedido ya no está pendiente de pago. Revisá su estado.");
   }
@@ -230,8 +255,8 @@ function transition(sale, data, today, now, uid) {
   }
   validatePayment(data, today);
   if (date < sale.orderDate) invalid("El cobro no puede ser anterior al pedido.");
-  return { status: "completed", date, paymentMethod, collectedAt: now, collectedBy: uid,
-    orderStatus: deliveryStages.includes(current) ? current : "por_preparar" };
+  return { status: "completed", date, paymentMethod, collectedAt: now, collectedBy: uid, paymentRevision: revision + 1,
+    orderStatus: deliveryStages.includes(current) ? current : sale.stockDeducted ? "pagado" : "por_preparar" };
 }
 
 async function manageSale({ db, request, crmDefaults = {}, clock = () => new Date() }) {
@@ -240,7 +265,7 @@ async function manageSale({ db, request, crmDefaults = {}, clock = () => new Dat
     throw new HttpsError("unauthenticated", "Iniciá sesión con tu cuenta de administración.");
   }
   const { action, saleId } = request.data || {};
-  if (!["create", "reserve", "collect", "cancel", "void", "stage"].includes(action)
+  if (!["create", "reserve", "collect", "reopen", "cancel", "void", "stage"].includes(action)
       || typeof saleId !== "string" || !/^[A-Za-z0-9]{20}$/.test(saleId)) {
     invalid("La acción o el identificador del pedido no son válidos.");
   }
@@ -287,8 +312,22 @@ async function manageSale({ db, request, crmDefaults = {}, clock = () => new Dat
 
     // Leer todas las líneas y el CRM antes de escribir. Después de la creación
     // se usan siempre los precios, cantidades y cliente originales del servidor.
-    const changes = await Promise.all(sale.items.map(line => stockChange(db, tx, line, action)));
-    const crm = await contactChange({ db, tx, sale, saleId, newContact, action, now, crmDefaults });
+    const deducted = existing?.stockDeducted === true;
+    const paymentOnly = action === "reopen" || (action === "collect" && deducted);
+    const movement = action === "cancel" && deducted ? "void" : action;
+    const changes = paymentOnly ? [] : await Promise.all(sale.items.map(line => stockChange(db, tx, line, movement)));
+    // Recalcular la última compra del CRM con la fecha del cobro que se retira.
+    const crm = await contactChange({ db, tx, sale: action === "reopen" ? existing : sale,
+      saleId, newContact, action, now, crmDefaults });
+    if (action === "reopen") {
+      // Conservar también los pagos de pedidos que no tienen un contacto.
+      tx.create(ref.collection("paymentCorrections").doc(String(patch.paymentRevision)), {
+        previousDate: existing.date, previousMethod: existing.paymentMethod, amount: existing.total,
+        previousCollectedAt: existing.collectedAt || existing.createdAt || null,
+        previousCollectedBy: existing.collectedBy || existing.createdBy || null,
+        correctedAt: now, correctedBy: uid,
+      });
+    }
     for (const change of changes) tx.update(change.ref, change.patch);
     if (crm?.patch) tx.set(crm.ref, crm.patch, { merge: true });
     if (crm?.event) tx.create(crm.interaction, crm.event);
