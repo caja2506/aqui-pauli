@@ -1,5 +1,6 @@
 import { collection, doc, runTransaction, updateDoc, writeBatch } from 'firebase/firestore';
 import { db } from '../firebase';
+import { photoUrl } from './productPhotoService';
 import { validSportswearType } from '../utils/sportswear';
 import { slugify } from '../utils/formatters';
 import { buildLeggingDraft, validateAdjustment } from '../utils/inventory';
@@ -25,8 +26,32 @@ export function setProductSubcategory(product, id) {
   });
 }
 
+// Validar todas las tallas antes de consumir almacenamiento.
+async function prepareDraft(data) {
+  const draft = buildLeggingDraft({ ...data, image: '' });
+  const image = await photoUrl(data.image);
+  if (image) draft.product.images = [image];
+  return draft;
+}
+
+export async function saveMainPhoto(product, value) {
+  const ref = doc(db, 'products', product.id);
+  const expected = product.images || [];
+  const url = await photoUrl(value);
+  return runTransaction(db, async tx => {
+    const current = (await tx.get(ref)).data();
+    if (!current || current.deleted || current.active !== product.active || current.unlisted !== product.unlisted
+        || JSON.stringify(current.images || []) !== JSON.stringify(expected)) {
+      throw new Error('La ficha cambió. Volvé a abrir el modelo y revisá la foto.');
+    }
+    const images = expected.slice(1);
+    if (url) images.unshift(url);
+    tx.update(ref, { images, updatedAt: new Date().toISOString() });
+  });
+}
+
 export async function createLeggingDraft(data) {
-  const { product, variants } = buildLeggingDraft(data);
+  const { product, variants } = await prepareDraft(data);
   const ref = doc(collection(db, 'products'));
   const now = new Date().toISOString();
   const batch = writeBatch(db);
@@ -65,7 +90,7 @@ export function chatDraftRefs() {
 }
 
 export async function saveChatDraft(refs, data) {
-  const { product, variants: [variant] } = buildLeggingDraft(data);
+  const { product, variants: [variant] } = await prepareDraft(data);
   const now = new Date().toISOString();
   return runTransaction(db, async tx => {
     const [oldProduct, oldVariant] = await Promise.all([tx.get(refs.product), tx.get(refs.variant)]);

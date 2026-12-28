@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowUpRight, Boxes, Check, ChevronDown, PackagePlus, Pencil, Plus, Search, Settings2, SlidersHorizontal, Tag, X } from 'lucide-react';
+import { ArrowUpRight, Boxes, Camera, Check, ChevronDown, PackagePlus, Pencil, Plus, Search, Settings2, SlidersHorizontal, Tag, X } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useCollection } from '../../hooks/useCollection';
 import useInventory, { useInventoryView } from '../../hooks/useInventory';
@@ -9,7 +9,7 @@ import { inventoryRows, inventoryView, selectProducts } from '../../utils/invent
 import { sportswearTypes, sportswearType } from '../../utils/sportswear';
 import { formatCRC } from '../../utils/formatters';
 import { getVariantPrice } from '../../utils/productPrice';
-import { InventoryFilters, LeggingForm, StockForm, SubcategoryForm, ViewForm } from '../../components/admin/InventoryForm';
+import { InventoryFilters, LeggingForm, MainPhotoForm, StockForm, SubcategoryForm, ViewForm } from '../../components/admin/InventoryForm';
 import LoadError from '../../components/ui/LoadError';
 
 const loading = <p role="status" className="p-8 text-sm font-semibold text-slate-600">Cargando inventario…</p>;
@@ -143,6 +143,7 @@ function Inventory({ uid, saved, products, categories, brands }) {
           <div className="space-y-3">
             {Array.from(groups, ([product, items]) => <Model key={product.id} product={product} items={items} view={view}
               subcategory={subcategoryLabels.get(sportswearType(product, categoryById))}
+              onPhoto={() => setModal({ photo: product })}
               onClassify={() => setModal({ classify: product })} onAdjust={setModal}/>)}
           </div>
         </>}
@@ -159,18 +160,25 @@ function Inventory({ uid, saved, products, categories, brands }) {
         done('Borrador guardado. Podés revisarlo y publicarlo desde Productos.');
       }}/>}
       {modal?.classify && <SubcategoryForm {...shared} product={modal.classify} onSaved={() => done('Subcategoría guardada en Inventario y Ventas.')}/>}
+      {modal?.photo && <MainPhotoForm product={modal.photo} onClose={shared.onClose} onSaved={() => done('Foto principal actualizada.')}/>}
       {modal?.variant && <StockForm row={modal} onClose={shared.onClose} onSaved={() => done('Existencias actualizadas.')}/>}
     </div>
   );
 }
 
-function Model({ product, items, view, subcategory, onClassify, onAdjust }) {
+function Model({ product, items, view, subcategory, onPhoto, onClassify, onAdjust }) {
   const image = product.images?.[0] || items[0].variant?.imageUrl;
+  const action = product.images?.[0] ? 'Cambiar foto' : 'Agregar foto';
   return (
     <article className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
       <div className="flex items-center gap-3 p-3 sm:px-5">
-        {image ? <img src={image} alt="" className="size-12 rounded-xl object-cover" loading="lazy"/> :
-          <div className="size-11 shrink-0 rounded-xl bg-rose-50 grid place-items-center text-rose-600"><Boxes size={21}/></div>}
+        <button type="button" className="size-14 shrink-0 grid place-items-center rounded-xl bg-rose-50 text-rose-700 hover:bg-rose-100 relative"
+          onClick={onPhoto} aria-label={action + ' principal de ' + product.name} title={action}>
+          {image ? <>
+            <img src={image} alt="" className="size-full object-cover rounded-xl" loading="lazy"/>
+            <span className="absolute -bottom-1 -right-1 bg-white shadow-sm rounded-full p-1"><Camera size={15}/></span>
+          </> : <span className="text-xs font-bold"><Camera size={19} className="mx-auto mb-1"/>Foto</span>}
+        </button>
         <div className="flex-1 min-w-0">
           <h2 className="font-bold text-sm sm:text-base break-words">{product.name}</h2>
           <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-500 mt-0.5">
