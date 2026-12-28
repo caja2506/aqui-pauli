@@ -1,3 +1,4 @@
+import { orderList, filterOrders, needsAttention } from '../src/utils/manualOrders.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { costaRicaDate, saleLineKey, salesForMonth, summarizeSales } from '../src/utils/sales.js';
@@ -132,4 +133,45 @@ test('las pruebas archivadas no aportan ventas, unidades ni ganancia, aunque se 
   assert.deepEqual(history, []);
   assert.equal(summarizeSales(history).total, 0);
   assert.equal(filter({ sales: [sale], orders: [order] }).length, 2);
+});
+
+test('ventas ya registradas se consultan como pedidos sin alterar fecha, cliente, líneas, costos o importes', () => {
+  const original = structuredClone(sale);
+  const sources = [sale];
+  const costs = [{ id: 'manual_001', lineKeys: [saleLineKey({ ...item, lineTotal: 17000 })], unitCosts: [3000] }];
+  const before = summarizeSales(filter({ sales: sources, orders: [order], costs }));
+  const list = orderList([order, { ...order, id: 'test', archivedAsTest: true }], sources);
+  assert.deepEqual(list.map(o => o.key).sort(), ['manual_001', 'web_001']);
+  const manual = list.find(o => o.manual);
+  assert.equal(manual.record, sale);
+  assert.equal(manual.status, 'pagado');
+  assert.equal(manual.day, sale.date);
+  assert.equal(manual.number, 'V-001');
+  assert.equal(manual.record.contactId, 'crm1');
+  assert.deepEqual(original, sale);
+  const after = summarizeSales(filter({ sales: sources, orders: [order], costs }));
+  assert.deepEqual(after, before);
+  assert.equal(after.count, 2);
+  assert.equal(after.total, 32300);
+  assert.equal(after.grossProfit, 11000);
+});
+
+test('pedidos pagados, por cobrar y anulados se filtran por estado, canal o producto incluso con envío adelantado', () => {
+  const pending = { ...sale, id: 'base', status: 'pending', orderStatus: 'entregado', customerName: 'María',
+    orderDate: '2026-11-30', date: '2026-11-30', items: [{ ...item, sku: 'V-210' }] };
+  const cancelled = { ...sale, id: 'c', status: 'cancelled' };
+  const voided = { ...sale, id: 'v', status: 'voided', orderStatus: 'preparando' };
+  const sales = [pending, cancelled, voided];
+  const rows = orderList([order], sales);
+  assert.deepEqual(filterOrders(rows, { status: 'unpaid', search: 'Maria' }).map(r => r.record), [pending]);
+  assert.equal(filterOrders(rows, { status: 'cancelado' }).length, 2);
+  assert.equal(filterOrders(rows, { channel: 'whatsapp', search: 'v-210' }).length, 1);
+  assert.equal(filterOrders(rows, { channel: 'web' }).length, 1);
+  assert.equal(rows.filter(needsAttention).length, 1);
+  assert.equal(summarizeSales(filter({sales})).count, 0);
+  const paid = { ...pending, status: 'completed', date: '2026-12-01' };
+  assert.equal(summarizeSales(filter({ sales: [paid] })).count, 1);
+  assert.equal(filter({ month: '2026-11', sales: [paid] }).length, 0);
+  assert.equal(orderList([], [paid])[0].day, '2026-11-30');
+  assert.equal(orderList([], [paid])[0].status, 'entregado');
 });

@@ -12,6 +12,9 @@ const whole = (value, min, max) => Number.isSafeInteger(value) && value >= min &
 const localDate = now => new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Costa_Rica" }).format(now);
 const dayStart = date => date + "T06:00:00.000Z"; // Medianoche en Costa Rica.
 const receipt = (saleId, { status, total }) => ({ saleId, status, total });
+const deliveryStages = ["por_preparar", "preparando", "enviado", "entregado"];
+const unpaidStages = ["pendiente_pago", "revision_manual", ...deliveryStages];
+const paidStages = ["pagado", ...deliveryStages];
 
 function text(value, limit) {
   if (value == null) return "";
@@ -30,15 +33,21 @@ function contactInput(input) {
   return { displayName, email, phone: digits.length === 8 ? "506" + digits : digits };
 }
 
-function inputForSale(data, today) {
-  const { date, channel, paymentMethod, items } = data;
+function validatePayment({ date, paymentMethod }, today) {
   if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date) || date > today
       || !Number.isFinite(Date.parse(dayStart(date))) || new Date(dayStart(date)).toISOString() !== dayStart(date)) {
     invalid("Elegí una fecha válida hasta hoy en Costa Rica.");
   }
-  if (!["whatsapp", "instagram", "facebook", "presencial", "otro"].includes(channel)
-      || !["sinpe", "efectivo", "transferencia", "tarjeta", "otro"].includes(paymentMethod)) {
-    invalid("Revisá el canal y la forma de pago.");
+  if (!["sinpe", "efectivo", "transferencia", "tarjeta", "otro"].includes(paymentMethod)) {
+    invalid("Revisá la forma de pago.");
+  }
+}
+
+function inputForSale(data, today) {
+  const { date, channel, paymentMethod, items } = data;
+  validatePayment(data, today);
+  if (!["whatsapp", "instagram", "facebook", "presencial", "otro"].includes(channel)) {
+    invalid("Revisá el canal del pedido.");
   }
   const contactId = data.contactId ?? "";
   if ((contactId !== "" && !validId(contactId)) || (contactId && data.newContact != null)) {
@@ -86,8 +95,9 @@ async function checkDuplicate(tx, contacts, { email, phone }) {
 
 // Solo modificar el total de compras, el importe y los datos de actividad.
 // La fecha de una venta atrasada nunca desplaza una compra más reciente.
-async function contactChange({ db, tx, sale, saleId, newContact, voiding, now, crmDefaults }) {
-  if (!sale.contactId) return null;
+async function contactChange({ db, tx, sale, saleId, newContact, action, now, crmDefaults }) {
+  if (!sale.contactId || action === "cancel") return null;
+  const voiding = action === "void";
   const contacts = db.collection("crm_contacts");
   const ref = contacts.doc(sale.contactId);
   const existing = await tx.get(ref);
@@ -99,7 +109,15 @@ async function contactChange({ db, tx, sale, saleId, newContact, voiding, now, c
     conflict("El cliente ya no está en el CRM. Volvé a seleccionarlo.");
   }
 
-  const old = existing.data() || { ...crmDefaults, ...newContact, source: sale.channel, createdAt: now };
+  const old = existing.data() || { totalOrders: 0, totalSpent: 0, ...crmDefaults, ...newContact,
+    source: sale.channel, createdAt: now, updatedAt: now };
+  const customer = {
+    customerName: String(old.displayName || old.phone || old.email || "").slice(0, 254),
+    customerPhone: String(old.phone || "").slice(0, 40),
+    customerEmail: String(old.email || "").slice(0, 254),
+  };
+  // Un pedido pendiente vincula al cliente sin modificar compras ni actividad de pago.
+  if (action === "reserve") return { ref, customer, patch: newContact ? old : null };
   const delta = voiding ? -1 : 1;
   const count = (old.totalOrders ?? 0) + delta;
   let spent;
@@ -136,39 +154,84 @@ async function contactChange({ db, tx, sale, saleId, newContact, voiding, now, c
 
   const interaction = ref.collection("interactions").doc("sale_" + saleId + (voiding ? "_void" : "_paid"));
   return {
-    ref, interaction, patch: newContact ? { ...old, ...update } : update,
-    customerName: String(old.displayName || old.phone || old.email || "").slice(0, 254),
+    ref, interaction, customer, patch: newContact ? { ...old, ...update } : update,
     event: { type: voiding ? "anulacion" : "compra", saleId, channel: sale.channel, createdAt: now,
       amount: delta * sale.total, description: voiding ? "Venta externa anulada" : "Venta externa registrada",
       metadata: { date: sale.date, paymentMethod: sale.paymentMethod } },
   };
 }
 
-async function stockChange(db, tx, line, voiding) {
+async function stockChange(db, tx, line, action) {
+  const returning = action === "void" || action === "cancel";
   const parent = db.collection("products").doc(line.productId);
   const ref = parent.collection("variants").doc(line.variantId);
   const [productDoc, optionDoc] = await Promise.all([tx.get(parent), tx.get(ref)]);
   const product = productDoc.data();
   const option = optionDoc.data();
-  if (!product || !option || (!voiding && (product.deleted || option.deleted))) {
+  if (!product || !option || (!returning && (product.deleted || option.deleted))) {
     conflict("Falta un producto o variante. Revisá el inventario antes de continuar.");
   }
-  if (!voiding && (option.supplyType ?? product.supplyType ?? "stock_propio") !== "stock_propio") {
+  if (!returning && (option.supplyType ?? product.supplyType ?? "stock_propio") !== "stock_propio") {
     conflict("Solo podés registrar ventas de inventario propio.");
   }
   const stock = option.stock;
   const reservedStock = option.reservedStock ?? 0;
-  const after = voiding ? stock + line.quantity : stock - line.quantity;
-  if (!Number.isSafeInteger(stock) || stock < 0 || !Number.isSafeInteger(reservedStock)
-      || reservedStock < 0 || reservedStock > stock || !Number.isSafeInteger(after)) {
+  if (!whole(stock, 0, Number.MAX_SAFE_INTEGER) || !whole(reservedStock, 0, stock)
+      || !whole(line.quantity, 1, 9999)) {
     conflict("Revisá las existencias y reservas de la variante.");
   }
-  if (!voiding && line.expectedStock !== undefined && (line.expectedStock !== stock || line.expectedReserved !== reservedStock)) {
+  if (["create", "reserve"].includes(action) && line.expectedStock !== undefined
+      && (line.expectedStock !== stock || line.expectedReserved !== reservedStock)) {
     conflict("Las existencias o las reservas cambiaron. Volvé a revisar la venta.");
   }
-  if (after < reservedStock) conflict("No hay suficientes unidades libres. Revisá el inventario.");
-  return { ref, after, item: { ...line, productName: String(product.name || "").slice(0, 300),
+  const patch = {};
+  if (action === "reserve") patch.reservedStock = reservedStock + line.quantity;
+  if (action === "collect" || action === "cancel") patch.reservedStock = reservedStock - line.quantity;
+  if (action === "create" || action === "collect") patch.stock = stock - line.quantity;
+  if (action === "void") patch.stock = stock + line.quantity;
+  if (!whole(patch.stock ?? stock, 0, Number.MAX_SAFE_INTEGER) || !whole(patch.reservedStock ?? reservedStock, 0, patch.stock ?? stock)) {
+    conflict("No hay suficientes unidades libres o la reserva cambió. Revisá el inventario.");
+  }
+  return { ref, patch, item: { ...line, productName: String(product.name || "").slice(0, 300),
     variantName: String(option.name || "").slice(0, 200), sku: String(option.sku || "").slice(0, 128) } };
+}
+
+// Las etapas de preparación y entrega nunca acreditan dinero. El estado financiero
+// solo cambia por cobro, cancelación de una reserva o anulación de una venta.
+function transition(sale, data, today, now, uid) {
+  const { action, orderStatus, expectedOrderStatus, paymentMethod, date } = data;
+  if (!sale) throw new HttpsError("not-found", "Pedido no encontrado.");
+  if (sale.version !== 1) conflict("Revisá la versión de este pedido.");
+  const paid = sale.status === "completed";
+  const pending = sale.status === "pending";
+  const current = sale.orderStatus ?? (paid ? "pagado" : "pendiente_pago");
+  if (action === "stage") {
+    if (!pending && !paid) conflict("Este pedido ya está cerrado.");
+    const allowed = paid ? paidStages : unpaidStages;
+    if (!allowed.includes(orderStatus) || !allowed.includes(expectedOrderStatus)) {
+      invalid("El estado no corresponde al pago de este pedido.");
+    }
+    if (current === orderStatus) return null;
+    if (current !== expectedOrderStatus) conflict("El estado del pedido cambió. Actualizá la lista.");
+    return { orderStatus, stageUpdatedBy: uid, stageUpdatedAt: now };
+  }
+  if (action === "void") {
+    if (sale.status === "voided") return null;
+    if (!paid) conflict("Solo se puede anular una venta cobrada.");
+    return { status: "voided", orderStatus: "cancelado", voidedAt: now, voidedBy: uid };
+  }
+  if (action === "cancel" && sale.status === "cancelled") return null;
+  if (action === "collect" && paid && sale.collectedAt && sale.date === date && sale.paymentMethod === paymentMethod) return null;
+  if (!pending || !unpaidStages.includes(current) || !sale.orderDate || sale.orderDate !== sale.date) {
+    conflict("El pedido ya no está pendiente de pago. Revisá su estado.");
+  }
+  if (action === "cancel") {
+    return { status: "cancelled", orderStatus: "cancelado", cancelledAt: now, cancelledBy: uid };
+  }
+  validatePayment(data, today);
+  if (date < sale.orderDate) invalid("El cobro no puede ser anterior al pedido.");
+  return { status: "completed", date, paymentMethod, collectedAt: now, collectedBy: uid,
+    orderStatus: deliveryStages.includes(current) ? current : "por_preparar" };
 }
 
 async function manageSale({ db, request, crmDefaults = {}, clock = () => new Date() }) {
@@ -177,28 +240,29 @@ async function manageSale({ db, request, crmDefaults = {}, clock = () => new Dat
     throw new HttpsError("unauthenticated", "Iniciá sesión con tu cuenta de administración.");
   }
   const { action, saleId } = request.data || {};
-  if (!["create", "void"].includes(action) || typeof saleId !== "string" || !/^[A-Za-z0-9]{20}$/.test(saleId)) {
-    invalid("La acción o el identificador de la venta no son válidos.");
+  if (!["create", "reserve", "collect", "cancel", "void", "stage"].includes(action)
+      || typeof saleId !== "string" || !/^[A-Za-z0-9]{20}$/.test(saleId)) {
+    invalid("La acción o el identificador del pedido no son válidos.");
   }
-  const voiding = action === "void";
+  const creating = action === "create" || action === "reserve";
   const created = clock();
   const now = created.toISOString();
+  const today = localDate(created);
   const ref = db.collection("admin_sales").doc(saleId);
 
   return db.runTransaction(async tx => {
     const role = await tx.get(db.collection("users_roles").doc(uid));
-    if (role.data()?.role !== "admin") throw new HttpsError("permission-denied", "Solo administradores pueden registrar o anular ventas.");
+    if (role.data()?.role !== "admin") throw new HttpsError("permission-denied", "Solo administradores pueden gestionar estos pedidos.");
     const existing = (await tx.get(ref)).data();
     let sale;
     let newContact;
-    if (voiding) {
-      if (!existing) throw new HttpsError("not-found", "Venta no encontrada.");
-      if (existing.status === "voided") return receipt(saleId, existing);
-      if (existing.status !== "completed" || existing.version !== 1) conflict("Revisá el estado de esta venta.");
-      sale = existing;
-    } else {
-      const input = inputForSale(request.data, localDate(created));
-      const fingerprint = createHash("sha256").update(JSON.stringify(input)).digest("hex");
+    let patch;
+    if (creating) {
+      const input = inputForSale(request.data, today);
+      // Mantener la huella histórica de create. Reutilizar el ID con otra acción
+      // nunca puede convertir una reserva en una compra por un doble envío.
+      const payload = action === "reserve" ? { action, input } : input;
+      const fingerprint = createHash("sha256").update(JSON.stringify(payload)).digest("hex");
       if (existing) {
         if (existing.fingerprint !== fingerprint || existing.createdBy !== uid) {
           throw new HttpsError("already-exists", "La venta ya se registró con otros datos. Revisá el historial.");
@@ -208,23 +272,29 @@ async function manageSale({ db, request, crmDefaults = {}, clock = () => new Dat
       newContact = input.newContact;
       const contactId = newContact ? db.collection("crm_contacts").doc().id : input.contactId;
       delete input.newContact;
-      sale = { ...input, version: 1, status: "completed", contactId, fingerprint, createdAt: now, createdBy: uid };
+      sale = { ...input, version: 1, contactId, fingerprint, createdAt: now, createdBy: uid,
+        orderDate: input.date, status: action === "reserve" ? "pending" : "completed",
+        orderStatus: action === "reserve" ? "pendiente_pago" : "pagado" };
+    } else {
+      patch = transition(existing, request.data, today, now, uid);
+      if (!patch) return receipt(saleId, existing);
+      if (action === "stage") {
+        tx.update(ref, patch);
+        return receipt(saleId, existing);
+      }
+      sale = { ...existing, ...patch };
     }
 
-    // La anulación siempre usa la copia original del servidor. Primero se leen y
-    // validan todas las líneas y el CRM, luego se aplican los cambios en conjunto.
-    const changes = await Promise.all(sale.items.map(line => stockChange(db, tx, line, voiding)));
-    const crm = await contactChange({ db, tx, sale, saleId, newContact, voiding, now, crmDefaults });
-    for (const change of changes) tx.update(change.ref, { stock: change.after });
-    if (crm) {
-      tx.set(crm.ref, crm.patch, { merge: true });
-      tx.create(crm.interaction, crm.event);
-    }
-    if (voiding) {
-      tx.update(ref, { status: "voided", voidedAt: now, voidedBy: uid });
-      return receipt(saleId, { ...sale, status: "voided" });
-    }
-    tx.create(ref, { ...sale, items: changes.map(change => change.item), customerName: crm?.customerName || "" });
+    // Leer todas las líneas y el CRM antes de escribir. Después de la creación
+    // se usan siempre los precios, cantidades y cliente originales del servidor.
+    const changes = await Promise.all(sale.items.map(line => stockChange(db, tx, line, action)));
+    const crm = await contactChange({ db, tx, sale, saleId, newContact, action, now, crmDefaults });
+    for (const change of changes) tx.update(change.ref, change.patch);
+    if (crm?.patch) tx.set(crm.ref, crm.patch, { merge: true });
+    if (crm?.event) tx.create(crm.interaction, crm.event);
+    if (creating) {
+      tx.create(ref, { ...sale, items: changes.map(change => change.item), customerName: "", ...crm?.customer });
+    } else tx.update(ref, patch);
     return receipt(saleId, sale);
   });
 }
