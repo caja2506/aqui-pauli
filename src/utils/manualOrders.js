@@ -49,6 +49,9 @@ export function filterOrders(rows, { status, channel, search }) {
     if (status === 'unpaid') {
       if (['cancelado', 'expirado'].includes(row.status) ||
           !(row.manual ? record.status === 'pending' : ['pendiente', 'parcial', 'verificando', 'revision_humana'].includes(record.paymentStatus))) return false;
+    } else if (row.manual && (status === 'pagado' || status === 'pendiente_pago')) {
+      // Un pedido entregado todavía puede estar pendiente de cobro.
+      if (record.status !== (status === 'pagado' ? 'completed' : 'pending')) return false;
     } else if (status && status !== 'archived' && row.status !== status) return false;
     if (!term) return true;
     const items = record.itemsSummary || record.items;

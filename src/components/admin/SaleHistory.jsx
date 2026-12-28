@@ -30,7 +30,7 @@ function RecordActions({ row, savedCosts, onChange }) {
       if (costMode) {
         await saveSaleCosts(row, values.map(v => v === '' ? null : Number(v)), user.uid, previous);
       } else {
-        await manageSale({ action: 'void', saleId: row.id });
+        await manageSale({ action: 'void', saleId: row.id, expectedPaymentRevision: row.paymentRevision });
       }
       cancel();
       onChange(costMode ? 'Costos actualizados.' : 'Venta anulada. Las unidades volvieron al inventario.');
@@ -40,6 +40,8 @@ function RecordActions({ row, savedCosts, onChange }) {
   }
 
   if (!mode) return <div className="flex flex-wrap gap-2">
+    {row.channel !== 'web' && <Link to="/admin/pedidos" state={{ orderNumber: row.label }}
+      className={action + ' bg-white border border-slate-200 text-rose-700'}>Editar pago</Link>}
     {!!row.items.length && <button className={action + ' bg-white border border-slate-200 text-rose-700'} onClick={() => {
       setValues(row.items.map(l => String(l.unitCost ?? '')));
       setPrevious(savedCosts);
@@ -106,7 +108,7 @@ function SaleRow({ row, savedCosts, onChange }) {
       </div>)}
       {!row.items.length && <p className="text-amber-800">Revisá el detalle del pedido. No se incluyó en las unidades ni en la ganancia.</p>}
       {row.notes && <p className="text-slate-600 break-words whitespace-pre-wrap">{row.notes}</p>}
-      {!voided && <RecordActions row={row} savedCosts={savedCosts} onChange={onChange}/>}
+      {!voided && <RecordActions key={row.paymentRevision} row={row} savedCosts={savedCosts} onChange={onChange}/>}
     </div>}
   </div>;
 }

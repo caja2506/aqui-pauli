@@ -128,6 +128,7 @@ function fixture({ relative = ADMIN, url = '/admin/pedidos', collectionState = {
     get elements() { return elements; },
     get dialog() { return dialogs.find(dialog => dialog.isOpen); },
     button(label) { return elements.find(element => element.type === 'button' && childText(element.props.children).trim() === label)?.props; },
+    payment(number = 'V-567890') { return elements.find(element => element.type === 'select' && element.props['aria-label'] === 'Pago del pedido ' + number)?.props; },
     selector(order = orders[0]) { return elements.find(element => element.type === 'select' && element.props['aria-label'] === `Estado del pedido ${order.orderNumber}`)?.props; },
     async expand(order = orders[0]) {
       const card = elements.find(element => element.props['data-testid'] === `order-summary-${order.id}`);
@@ -412,9 +413,10 @@ test('una venta histórica avanza en preparación con el mismo ID sin volver a c
   const calls = [];
   const sale = { ...pendingSale, status: 'completed', id: baseOrder.id };
   const page = fixture({ sales: [sale], changeManual: async data => calls.push(data) });
-  assert.ok(!page.button('Registrar pago'));
+  assert.equal(page.payment('V-D-TEST').value, 'completed');
   const selector = page.selector({ orderNumber: 'V-D-TEST' });
   assert.equal(selector.value, 'pagado');
+  assert.equal(childText(selector.children[0]), 'Sin definir');
   await selector.onChange({ target: { value: 'preparando' } });
   assert.deepEqual(calls, [{ saleId: sale.id, action: 'stage', expectedOrderStatus: 'pagado', orderStatus: 'preparando' }]);
   assert.deepEqual(page.calls, { callable: [], status: [], firestoreWrites: [] });
@@ -423,27 +425,109 @@ test('una venta histórica avanza en preparación con el mismo ID sin volver a c
 test('el cobro manual requiere confirmación y bloquea el segundo envío', async () => {
   const calls = [];
   const page = fixture({ orders: [], sales: [pendingSale], changeManual: async data => calls.push(data) });
-  page.button('Registrar pago').onClick();
+  assert.equal(page.payment().value, 'pending');
+  page.payment().onChange({ target: { value: 'completed' } });
   page.render();
   assert.match(text(page.html), /Confirmar pago recibido/);
+  assert.match(text(page.html), /se descontarán las unidades reservadas/);
   assert.equal(calls.length, 0);
   const submit = page.elements.find(e => e.type === 'form').props.onSubmit;
   const event = { preventDefault() {} };
   await Promise.all([submit(event), submit(event)]);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].action, 'collect');
+  assert.equal(calls[0].expectedPaymentRevision, 0);
   assert.equal(calls[0].saleId, pendingSale.id);
   assert.equal(calls[0].paymentMethod, 'sinpe');
   assert.match(calls[0].date, /^\d{4}-\d\d-\d\d$/);
 });
 
-test('cancelar una reserva y anular una venta explican efectos distintos y piden confirmación', async () => {
-  for (const [status, label, action, description] of [
-    ['pending', 'Cancelar pedido', 'cancel', /quedarán libres/],
-    ['completed', 'Anular venta', 'void', /no se devuelve automáticamente/],
-  ]) {
+test('Pago permite volver sin guardar en ambos sentidos sin desplegar el pedido', () => {
+  for (const status of ['pending', 'completed']) {
     const calls = [];
     const page = fixture({ orders: [], sales: [{ ...pendingSale, status }], changeManual: async data => calls.push(data) });
+    const delivery = () => page.selector({ orderNumber: 'V-567890' });
+    assert.deepEqual(page.payment().children.map(childText), ['Pendiente de pago', 'Pagado']);
+    page.payment().onChange({ target: { value: status === 'pending' ? 'completed' : 'pending' } });
+    page.render();
+    assert.doesNotMatch(page.html, /Empacar para regalo/);
+    assert.equal(page.payment().value, status);
+    assert.ok(page.payment().disabled && delivery().disabled);
+    page.button('Volver').onClick();
+    page.render();
+    assert.equal(page.payment().value, status);
+    assert.ok(!page.payment().disabled && !delivery().disabled);
+    assert.equal(page.button('Volver'), undefined);
+    assert.deepEqual(calls, []);
+  }
+});
+
+test('una venta histórica puede volver a pendiente y cobrarse de nuevo sin alterar la entrega', async () => {
+  const calls = [];
+  const sale = { ...pendingSale, status: 'completed', orderStatus: 'entregado' };
+  const page = fixture({ orders: [], sales: [sale], changeManual: async data => calls.push(data) });
+  const submit = () => page.elements.find(e => e.type === 'form').props.onSubmit({ preventDefault() {} });
+  page.payment().onChange({ target: { value: 'pending' } });
+  page.render();
+  assert.match(text(page.html), /Se restarán ₡8 500 de las ventas cobradas/);
+  assert.match(text(page.html), /No se devuelve dinero ni se liberan unidades/);
+  assert.ok(page.button('Confirmar pago pendiente'));
+  assert.deepEqual(calls, []);
+  await Promise.all([submit(), submit()]);
+  assert.deepEqual(calls, [{ action: 'reopen', saleId: sale.id, expectedPaymentRevision: 0 }]);
+  Object.assign(sale, { status: 'pending', paymentRevision: 1, stockDeducted: true });
+  page.render();
+  assert.equal(page.payment().value, 'pending');
+  assert.equal(page.selector({ orderNumber: 'V-567890' }).value, 'entregado');
+  page.payment().onChange({ target: { value: 'completed' } });
+  page.render();
+  assert.match(text(page.html), /Las unidades ya se descontaron del inventario/);
+  page.elements.find(e => e.type === 'select' && e.props.required).props.onChange({ target: { value: 'efectivo' } });
+  page.elements.find(e => e.props.type === 'date').props.onChange({ target: { value: '2025-04-03' } });
+  page.render();
+  await submit();
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1], { action: 'collect', saleId: sale.id, expectedPaymentRevision: 1, date: '2025-04-03', paymentMethod: 'efectivo' });
+  assert.deepEqual(page.calls, { callable: [], status: [], firestoreWrites: [] });
+});
+
+test('un cambio concurrente invalida la confirmación aunque el pago vuelva a su estado inicial', () => {
+  for (const update of [{ paymentRevision: 2 }, { status: 'completed' }, { orderStatus: 'enviado' }]) {
+    const calls = [];
+    const sale = { ...pendingSale };
+    const page = fixture({ orders: [], sales: [sale], changeManual: async data => calls.push(data) });
+    page.payment().onChange({ target: { value: 'completed' } });
+    page.render();
+    assert.ok(page.button('Confirmar pago recibido'));
+    Object.assign(sale, update);
+    page.render();
+    assert.equal(page.button('Confirmar pago recibido'), undefined);
+    assert.match(text(page.html), /El pedido cambió/);
+    assert.equal(page.payment().disabled, false);
+    assert.deepEqual(calls, []);
+  }
+});
+
+test('los pedidos manuales cancelados o anulados quedan en modo de consulta', () => {
+  for (const status of ['cancelled', 'voided']) {
+    const page = fixture({ orders: [], sales: [{ ...pendingSale, status }] });
+    page.elements.find(e => e.props['data-testid'] === 'manual-order-summary-' + pendingSale.id).props.onClick();
+    page.render();
+    assert.equal(page.payment(), undefined);
+    assert.equal(page.selector({ orderNumber: 'V-567890' }), undefined);
+    assert.ok(!page.button('Cancelar pedido') && !page.button('Anular venta'));
+  }
+});
+
+test('cancelar una reserva y anular una venta explican efectos distintos y piden confirmación', async () => {
+  for (const [status, stockDeducted, label, action, description] of [
+    ['pending', false, 'Cancelar pedido', 'cancel', /quedarán libres/],
+    ['pending', true, 'Cancelar pedido', 'cancel', /volverán al inventario/],
+    ['completed', true, 'Anular venta', 'void', /no se devuelve automáticamente/],
+  ]) {
+    const calls = [];
+    const sale = { ...pendingSale, status, stockDeducted, paymentRevision: 3 };
+    const page = fixture({ orders: [], sales: [sale], changeManual: async data => calls.push(data) });
     page.elements.find(e => e.props['data-testid'] === 'manual-order-summary-' + pendingSale.id).props.onClick();
     page.render();
     assert.match(page.html, /Licra negra/);
@@ -454,7 +538,7 @@ test('cancelar una reserva y anular una venta explican efectos distintos y piden
     assert.match(text(page.html), description);
     assert.equal(calls.length, 0);
     await page.elements.find(e => e.type === 'form').props.onSubmit({ preventDefault() {} });
-    assert.deepEqual(calls, [{ action, saleId: pendingSale.id }]);
+    assert.deepEqual(calls, [{ action, saleId: pendingSale.id, expectedPaymentRevision: 3 }]);
   }
 });
 

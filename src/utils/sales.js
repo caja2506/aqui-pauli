@@ -90,7 +90,8 @@ function buildRow(entry, web, date, key, lines, costs) {
   const complete = items.length > 0 && items.every(item => item.unitCost !== null);
   const expense = complete ? items.reduce((n, item) => n + minor(item.unitCost) * item.quantity, 0) : null;
   return {
-    id: entry.id, key, date, recordedAt: entry.createdAt?.toMillis?.() ?? (Date.parse(entry.createdAt) || 0),
+    id: entry.id, key, date, ...(!web && { paymentRevision: entry.paymentRevision ?? 0 }),
+    recordedAt: entry.createdAt?.toMillis?.() ?? (Date.parse(entry.createdAt) || 0),
     channel: web ? 'web' : entry.channel, status: web ? 'completed' : entry.status,
     customerName: entry.customerName || '', contactId: (web ? entry.customerUid || entry.uid : entry.contactId) || '',
     notes: entry.notes || '', paymentMethod: entry.paymentMethod || '',

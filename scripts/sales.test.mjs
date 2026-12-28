@@ -177,3 +177,27 @@ test('pedidos pagados, por cobrar y anulados se filtran por estado, canal o prod
   assert.equal(orderList([], [paid])[0].day, '2026-11-30');
   assert.equal(orderList([], [paid])[0].status, 'entregado');
 });
+
+test('corregir un pago conserva el envío y los costos y mueve el ingreso al mes del cobro', () => {
+  const costs = [{ id: 'manual_001', lineKeys: [saleLineKey({ ...item, lineTotal: 17000 })], unitCosts: [3000] }];
+  const original = filter({ sales: [sale], costs })[0];
+  assert.equal(original.paymentRevision, 0);
+  const pending = { ...sale, orderDate: sale.date, stockDeducted: true, status: 'pending',
+    orderStatus: 'enviado', paymentRevision: 1 };
+  const rows = orderList([], [pending]);
+  assert.equal(needsAttention(rows[0]), true);
+  for (const status of ['unpaid', 'pendiente_pago', 'enviado']) assert.deepEqual(filterOrders(rows, { status }), rows);
+  assert.deepEqual(filterOrders(rows, { status: 'pagado' }), []);
+  assert.deepEqual(filter({ sales: [pending], costs }), []);
+
+  const paid = { ...pending, status: 'completed', paymentRevision: 2, date: '2027-01-02' };
+  const updated = orderList([], [paid]);
+  assert.equal(updated[0].day, sale.date);
+  assert.equal(needsAttention(updated[0]), false);
+  for (const status of ['pagado', 'enviado']) assert.deepEqual(filterOrders(updated, { status }), updated);
+  for (const status of ['unpaid', 'pendiente_pago']) assert.deepEqual(filterOrders(updated, { status }), []);
+  assert.deepEqual(filter({ sales: [paid], costs }), []);
+  const report = filter({ sales: [paid], costs, month: '2027-01' });
+  assert.deepEqual(report, [{ ...original, paymentRevision: 2, date: paid.date }]);
+  assert.equal(summarizeSales(report).grossProfit, 11000);
+});
