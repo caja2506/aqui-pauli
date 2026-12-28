@@ -22,6 +22,8 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    outputs:
+      targets: ${{ steps.deploy_scope.outputs.targets }}
     steps:
       - name: Check out the requested revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -135,3 +137,11 @@ jobs:
       - name: Remove deployment credentials
         if: always()
         run: rm -f -- "$RUNNER_TEMP/firebase-aqui-pauli-functions-service-account.json"
+
+  product-storage:
+    needs: deploy
+    if: contains(needs.deploy.outputs.targets, 'functions:default:uploadProductPhoto')
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/firebase-product-storage.yml

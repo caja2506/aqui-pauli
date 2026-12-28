@@ -133,3 +133,13 @@ test('el intérprete del chat solo publica sus cambios y los controles de venta 
   assert.ok(firebaseDeployTargets(paths, previous, next + 'other();').includes('functions:default:manageAdminPurchase'));
   assert.ok(firebaseDeployTargets([]).includes('functions:default:interpretAdminChat'));
 });
+
+test('las fotos de productos se despliegan sin tocar reglas, pedidos ni pasarelas', () => {
+  const previous = 'module.exports = {\n  ...require("./adminChat"),\n};\n';
+  const next = previous.replace('};', '  ...require("./adminPhotos"),\n};');
+  const files = ['functions/index.js', 'functions/adminPhotos.js', 'functions/lib/adminPhotos.js',
+    'functions/test/adminPhotos.test.js', 'functions/package.json', 'functions/package-lock.json'];
+  assert.equal(firebaseDeployTargets(files, previous, next), 'functions:default:uploadProductPhoto');
+  assert.ok(firebaseDeployTargets([...files, 'functions/paypal.js'], previous, next).includes('paypalCaptureOrder'));
+  assert.ok(firebaseDeployTargets([]).includes('functions:default:uploadProductPhoto'));
+});

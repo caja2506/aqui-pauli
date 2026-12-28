@@ -9,7 +9,7 @@ const existingFunctions = [
   'createOrderWithReservation', 'deleteOrder', 'manageCashOnDeliveryOrder', 'submitPaymentProof', 'approvePaymentManually',
   'quoteCartDelivery', 'validateDiscountCode', 'generateDiscountBatch', 'releaseOrderDiscount',
   'paypalCreateOrder', 'paypalCaptureOrder', 'paypalGetQuote', 'cleanExpiredReservations',
-  'manageAdminSale', 'manageAdminPurchase', 'interpretAdminChat',
+  'manageAdminSale', 'manageAdminPurchase', 'interpretAdminChat', 'uploadProductPhoto',
   'importSupplierCatalog', 'lookupExternalPrice', 'getPricingExchangeRate',
 ];
 const giveawayFiles = new Set([
@@ -38,6 +38,16 @@ function withoutGiveawayExport(source) {
 export function firebaseDeployTargets(changedPaths, indexBefore = '', indexAfter = '') {
   const catalogFiles = ['functions/lib/catalogId.mjs', 'functions/lib/metaFeed.js', 'functions/test/metaFeed.test.js'];
   const backendPaths = changedPaths.filter(path => path.startsWith('functions/') || path === 'firestore.rules');
+  const photoFiles = ['functions/adminPhotos.js', 'functions/lib/adminPhotos.js',
+    'functions/lib/checkPhotoStorage.js', 'functions/test/adminPhotos.test.js'];
+  const withoutPhotos = s => s.replace(/^  \.\.\.require\("\.\/adminPhotos"\),\r?\n/gm, '');
+  const isolatedPhotos = !changedPaths.includes('functions/index.js')
+    || (indexBefore && indexAfter && withoutPhotos(indexBefore) === withoutPhotos(indexAfter));
+  if (isolatedPhotos && backendPaths.some(path => photoFiles.includes(path))
+      && backendPaths.every(path => [...photoFiles, 'functions/index.js', 'functions/package.json',
+        'functions/package-lock.json'].includes(path))) {
+    return 'functions:default:uploadProductPhoto';
+  }
   const chatFiles = ['functions/adminChat.js', 'functions/lib/adminChat.js', 'functions/test/adminChat.test.js'];
   const chatSales = ['functions/lib/adminSales.js', 'functions/test/adminSales.test.js'];
   const withoutChat = s => s.replace(/^  \.\.\.require\("\.\/adminChat"\),\r?\n/gm, '');
