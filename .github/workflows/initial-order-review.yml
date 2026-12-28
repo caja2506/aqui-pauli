@@ -1,4 +1,4 @@
-name: Review initial order history
+name: Archive initial orders
 on:
   push:
     branches: [main]
@@ -9,8 +9,8 @@ permissions:
   contents: read
 
 jobs:
-  review:
-    if: github.repository == 'caja2506/aqui-pauli' && github.event.before == '00f65e048e8f7208a6650148ab616be02911885b'
+  archive:
+    if: github.repository == 'caja2506/aqui-pauli' && github.event.before == '6a1b9626e5b4042732a3884be90a966106a8d22d'
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
@@ -21,7 +21,8 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci --prefix functions --ignore-scripts --no-fund --no-audit
-      - name: Verify payment markers and reconcile reservation counters without writing
-        run: node scripts/initial-order-review.cjs
+      - run: node --test scripts/initial-order-review.test.cjs
+      - name: Archive the verified batch once and check remaining orders and manual sales
+        run: node scripts/initial-order-review.cjs --archive
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_AQUI_PAULI }}

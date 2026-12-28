@@ -19,7 +19,7 @@ const CUSTOMER = 'src/pages/store/MyOrdersPage.jsx';
 const compiled = new Map(await Promise.all([
   ADMIN, CUSTOMER, 'src/components/checkout/OrderPromotion.jsx', 'src/components/ui/ConfirmDialog.jsx',
   'src/components/ui/StatusBadge.jsx', 'src/components/ui/EmptyState.jsx',
-  'src/utils/constants.js', 'src/utils/formatters.js',
+  'src/utils/constants.js', 'src/utils/formatters.js', 'src/utils/orderArchive.js',
 ].map(async relative => {
   const filename = abs(relative);
   const { code } = await transformWithEsbuild(await readFile(filename, 'utf8'), filename,
@@ -336,4 +336,40 @@ test('un error de lectura o una carga pendiente no simulan una lista en cero', (
     assert.doesNotMatch(page.html, /0 pedidos en total|Sin pedidos/);
     assert.match(page.html, collectionState.loading ? /Cargando pedidos/ : /Volver a intentar/);
   }
+});
+
+test('Archivados permite buscar y consultar los pedidos sin editarlos ni operar pagos', async () => {
+  const transfer = { ...baseOrder, id: 'old', paymentMethod: 'sinpe', paymentStatus: 'verificando',
+    orderNumber: 'PRUEBA-001', archivedAsTest: true };
+  const cash = { ...baseOrder, id: 'cash', orderNumber: 'PRUEBA-002', archivedAsTest: true };
+  const tilopay = { ...baseOrder, id: 'gateway', orderNumber: 'PRUEBA-003', paymentMethod: 'tilopay',
+    paymentStatus: 'verificando', status: 'revision_manual', archivedPendingReview: true,
+    inventoryReservation: { state: 'reserved' }, tilopay: { mode: 'live', attemptsById: { a: { mode: 'live', status: 'pending_reconciliation' } } } };
+  const page = fixture({ orders: [baseOrder, transfer, cash, tilopay] });
+  const change = (type, value) => {
+    const control = page.elements.find(el => el.type === type && (type === 'select'
+      ? el.props['aria-label'] === 'Filtrar pedidos' : el.props.placeholder?.startsWith('Buscar')));
+    control.props.onChange({ target: { value } });
+    page.render();
+  };
+  assert.match(text(page.html), /1 pedido en total/);
+  assert.doesNotMatch(page.html, /PRUEBA-00/);
+  change('select', 'archived');
+  assert.match(text(page.html), /3 pedidos archivados · Solo lectura/);
+  assert.match(text(page.html), /reserva sigue protegida mientras Tilopay verifica/);
+  assert.doesNotMatch(page.html, /AP-COD-TEST/);
+  for (const order of [transfer, cash, tilopay]) {
+    assert.equal(page.selector(order), undefined);
+    await page.expand(order);
+    assert.match(text(page.html), /Perfume/);
+    assert.doesNotMatch(page.html, /title="Editar|title="Eliminar|Aprobar|Rechazar|Confirmar efectivo recibido/);
+  }
+  change('input', 'prueba-001');
+  assert.match(page.html, /PRUEBA-001/);
+  assert.doesNotMatch(page.html, /PRUEBA-002|PRUEBA-003/);
+  change('input', '');
+  change('select', '');
+  assert.match(page.html, /AP-COD-TEST/);
+  assert.doesNotMatch(page.html, /PRUEBA-00/);
+  assert.deepEqual(page.calls, { callable: [], status: [], firestoreWrites: [] });
 });
