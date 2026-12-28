@@ -2,7 +2,8 @@ import { Link as CrmLink, useLocation } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import { Users, UserPlus, ShoppingCart, Repeat, Frown, AlertCircle, ChevronDown, ChevronRight, MessageCircle, Brain, Tag, Save, X, Pencil, MapPin, CreditCard, IdCard, Trash2 } from 'lucide-react';
 import { useCollection } from '../../hooks/useCollection';
-import { CRM_FUNNEL_STAGES } from '../../utils/constants';
+import { manualNumber, manualStatus } from '../../utils/manualOrders';
+import { CRM_FUNNEL_STAGES, ORDER_STATUS_LABELS } from '../../utils/constants';
 import { saleChannels } from '../../utils/saleOptions';
 import { formatCRC, formatDateTime } from '../../utils/formatters';
 import EmptyState from '../../components/ui/EmptyState';
@@ -44,35 +45,37 @@ function ContactSales({ contactId }) {
   const { data, loading, error, retry } = useCollection('admin_sales', {
     whereConditions: [['contactId', '==', contactId]],
   });
-  const recent = [...data].sort((a, b) => b.date.localeCompare(a.date)
+  const visible = data.filter(s => !s.archivedAsTest);
+  const recent = visible.sort((a, b) => (b.orderDate || b.date).localeCompare(a.orderDate || a.date)
     || String(b.createdAt).localeCompare(String(a.createdAt))).slice(0, 5);
 
   return (
     <section className="border-b border-slate-100 p-4 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="flex items-center gap-2 text-sm font-bold text-slate-800">
-          <ShoppingCart className="size-4" /> Ventas fuera de la web
+          <ShoppingCart className="size-4" /> Pedidos manuales
         </h3>
-        <CrmLink to="/admin/ventas" state={{ newSale: true, contactId }}
+        <CrmLink to="/admin/pedidos/nuevo" state={{ contactId }}
           className="inline-flex min-h-10 items-center rounded-xl bg-rose-600 px-3 text-sm font-bold text-white hover:bg-rose-700">
-          Registrar venta
+          Nuevo pedido
         </CrmLink>
       </div>
       {error ? (
-        <p role="alert" className="mt-2 text-sm text-slate-700">No se pudieron cargar las ventas.{' '}
+        <p role="alert" className="mt-2 text-sm text-slate-700">No se pudieron cargar los pedidos.{' '}
           <button onClick={retry} className="font-bold text-rose-700 underline">Reintentar</button>
         </p>
       ) : loading ? (
-        <p role="status" className="mt-2 text-sm text-slate-500">Cargando ventas…</p>
+        <p role="status" className="mt-2 text-sm text-slate-500">Cargando pedidos…</p>
       ) : recent.length ? (
         <>
-          {data.length > recent.length && <p className="mt-1 text-xs text-slate-500">Últimas 5 de {data.length} ventas</p>}
+          {visible.length > recent.length && <p className="mt-1 text-xs text-slate-500">Últimos 5 de {visible.length} pedidos</p>}
           <ul className="mt-2 divide-y divide-slate-100">
             {recent.map(sale => (
               <li key={sale.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
                 <div className="min-w-0 flex-1 basis-44">
                   <div className="font-semibold text-slate-800">
-                    <time dateTime={sale.date}>{sale.date.split('-').reverse().join('/')}</time>
+                    <CrmLink to="/admin/pedidos" state={{ orderNumber: manualNumber(sale) }} className="text-rose-700 hover:underline">{manualNumber(sale)} →</CrmLink>
+                    {' '}<time dateTime={sale.orderDate || sale.date}>{(sale.orderDate || sale.date).split('-').reverse().join('/')}</time>
                     {' · '}{saleChannels[sale.channel] || 'Otro'}
                   </div>
                   <p className="break-words text-xs text-slate-600">
@@ -80,14 +83,17 @@ function ContactSales({ contactId }) {
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  {sale.status === 'voided' && <span className="rounded-lg bg-slate-100 px-2 py-1 text-xs text-slate-700">Anulada</span>}
-                  <span className={sale.status === 'voided' ? 'text-slate-500 line-through' : 'font-bold text-slate-900'}>{formatCRC(sale.total)}</span>
+                  <span className="rounded-lg bg-slate-100 px-2 py-1 text-xs text-slate-700">
+                    {sale.status === 'voided' ? 'Anulada' : ORDER_STATUS_LABELS[manualStatus(sale)]}
+                    {sale.status === 'pending' && manualStatus(sale) !== 'pendiente_pago' && ' · Por cobrar'}
+                  </span>
+                  <span className={['voided','cancelled'].includes(sale.status) ? 'text-slate-500 line-through' : 'font-bold text-slate-900'}>{formatCRC(sale.total)}</span>
                 </div>
               </li>
             ))}
           </ul>
         </>
-      ) : <p className="mt-2 text-sm text-slate-500">Sin ventas registradas fuera de la tienda en línea.</p>}
+      ) : <p className="mt-2 text-sm text-slate-500">Sin pedidos manuales.</p>}
     </section>
   );
 }

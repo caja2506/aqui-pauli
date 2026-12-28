@@ -8,6 +8,9 @@ import { useCollection } from '../../hooks/useCollection';
 import { updateOrderStatus } from '../../services/orderService';
 import { formatCRC, formatDateTime } from '../../utils/formatters';
 import { isArchivedOrder } from '../../utils/orderArchive';
+import { orderList, filterOrders } from '../../utils/manualOrders';
+import { saleChannels } from '../../utils/saleOptions';
+import ManualOrderCard from '../../components/admin/ManualOrderCard';
 import { ORDER_STATUS_LABELS, ORDER_STATUS, PAYMENT_METHOD_LABELS } from '../../utils/constants';
 import StatusBadge from '../../components/ui/StatusBadge';
 import EmptyState from '../../components/ui/EmptyState';
@@ -72,12 +75,19 @@ function orderError(error, fallback) {
   return error?.message || fallback;
 }
 
-export default function OrdersPage() {
-  const { data: allOrders, loading, error: loadError, retry } = useCollection('orders', { orderByField: 'createdAt', orderDirection: 'desc' });
-  const [search, setSearch] = useState('');
+export default function OrdersPage({ initialSearch = '' }) {
+  const web = useCollection('orders');
+  const manual = useCollection('admin_sales');
+  const loading = web.loading || manual.loading;
+  const loadError = web.error || manual.error;
+  const retry = () => { web.retry(); manual.retry(); };
+  const [channel, setChannel] = useState('');
+  const [search, setSearch] = useState(initialSearch);
   const [statusFilter, setStatusFilter] = useState('');
   const showArchive = statusFilter === 'archived';
-  const orders = allOrders.filter(order => isArchivedOrder(order) === showArchive);
+  // Las acciones históricas de la tienda solo pueden recibir pedidos web.
+  const orders = web.data.filter(order => isArchivedOrder(order) === showArchive);
+  const rows = orderList(web.data, manual.data, showArchive);
   const [expandedOrder, setExpandedOrder] = useState(null);
   const [loadedItems, setLoadedItems] = useState({});
   const [proofModal, setProofModal] = useState(null);
@@ -105,12 +115,7 @@ export default function OrdersPage() {
   const [editForm, setEditForm] = useState({});
   const notesOnly = !!editingOrder && hasTilopay(orders.find(order => order.id === editingOrder));
 
-  const filteredOrders = orders.filter(o => {
-    const s = search.toLowerCase();
-    const matchesSearch = !s || (o.orderNumber || '').toLowerCase().includes(s) || (o.customerName || '').toLowerCase().includes(s) || (o.customerEmail || '').toLowerCase().includes(s);
-    const matchesStatus = showArchive || !statusFilter || o.status === statusFilter;
-    return matchesSearch && matchesStatus;
-  });
+  const filteredOrders = filterOrders(rows, { status: statusFilter, channel, search });
 
   const openCashConfirmation = (order, action) => {
     if (cashActionInFlight.current || statusActionInFlight.current || order.paymentMethod !== 'contra_entrega'
@@ -335,32 +340,44 @@ export default function OrdersPage() {
         </div>
       )}
 
-      <div className="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm">
-        <h2 className="font-black text-2xl text-slate-800 tracking-tight">Pedidos</h2>
-        <p className="text-sm text-slate-500 mt-1">
-          {orders.length} {showArchive
-            ? (orders.length === 1 ? 'pedido archivado' : 'pedidos archivados') + ' · Solo lectura'
-            : (orders.length === 1 ? 'pedido' : 'pedidos') + ' en total'}
-        </p>
-      </div>
-
-      <div className="flex flex-wrap gap-3">
-        <div className="relative flex-1 min-w-[200px]">
-          <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-          <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar por # orden, cliente..." className="w-full pl-12 pr-4 py-3 border border-slate-200 rounded-2xl text-sm outline-none focus:ring-2 focus:ring-indigo-500 bg-white shadow-sm" />
+      <div className="space-y-3">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-[1fr_auto_auto]">
+          <div className="relative col-span-2 sm:col-span-1 min-w-0">
+            <Search className="absolute left-3.5 top-3.5 h-4 w-4 text-slate-400" />
+            <input aria-label="Buscar pedidos" type="search" value={search} onChange={e => setSearch(e.target.value)}
+              placeholder="Buscar por número, cliente o producto"
+              className="h-11 w-full bg-white pl-10 pr-3 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-rose-500 text-base sm:text-sm" />
+          </div>
+          <select aria-label="Filtrar pedidos" value={statusFilter} onChange={e => {
+            setStatusFilter(e.target.value);
+            if (e.target.value === 'archived') setChannel('');
+          }} className="h-11 px-2 min-w-0 rounded-xl border border-slate-200 text-sm font-semibold bg-white">
+            <option value="">Todos los estados</option>
+            <option value="unpaid">Por cobrar</option>
+            {Object.entries(ORDER_STATUS_LABELS).map(([k, v]) => (
+              <option key={k} value={k}>{v}</option>
+            ))}
+            <option value="archived">Archivados</option>
+          </select>
+          <select aria-label="Canal del pedido" value={channel} onChange={e => setChannel(e.target.value)}
+            className="h-11 px-2 min-w-0 rounded-xl border border-slate-200 text-sm font-semibold bg-white">
+            <option value="">Todos los canales</option>
+            {Object.entries(saleChannels).map(([k,v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
         </div>
-        <select aria-label="Filtrar pedidos" value={statusFilter} onChange={e => setStatusFilter(e.target.value)} className="px-4 py-3 border border-slate-200 rounded-2xl text-sm outline-none focus:ring-2 focus:ring-indigo-500 bg-white">
-          <option value="">Todos los estados</option>
-          {Object.entries(ORDER_STATUS_LABELS).map(([k, v]) => (
-            <option key={k} value={k}>{v}</option>
-          ))}
-          <option value="archived">Archivados</option>
-        </select>
+        <p role="status" className="text-sm text-slate-600">
+          {filteredOrders.length !== rows.length && <span>{filteredOrders.length} de </span>}
+          {rows.length} {showArchive
+            ? (rows.length === 1 ? 'pedido archivado' : 'pedidos archivados') + ' · Solo lectura'
+            : (rows.length === 1 ? 'pedido' : 'pedidos') + ' en total'}
+        </p>
       </div>
 
       {filteredOrders.length > 0 ? (
         <div className="space-y-3">
-          {filteredOrders.map(order => {
+          {filteredOrders.map(row => {
+            const order = row.record;
+            if (row.manual) return <ManualOrderCard key={row.key} sale={order}/>;
             const isExpanded = expandedOrder === order.id;
             const addr = order.shippingAddress || {};
             const items = getOrderItems(order);
@@ -376,12 +393,12 @@ export default function OrdersPage() {
             const visibleStatusFlow = isTilopay ? tilopayStatusOptions(order) : isCashOnDelivery ? cashStatusOptions(order) : STATUS_FLOW;
 
             return (
-              <div key={order.id} className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
+              <div key={row.key} className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
                 <div className="flex flex-wrap items-center gap-4 p-5 cursor-pointer hover:bg-slate-50 transition-colors" data-testid={`order-summary-${order.id}`} onClick={() => toggleExpand(order.id)}>
                   <button className={`transition-transform ${isExpanded ? 'rotate-180' : ''}`}><ChevronDown className="w-4 h-4 text-slate-400" /></button>
                   <div className="min-w-[100px]">
-                    <span className="font-mono font-bold text-indigo-600 text-xs">{order.orderNumber}</span>
-                    <p className="text-[10px] text-slate-400 mt-0.5">{formatDateTime(order.createdAt)}</p>
+                    <span className="font-mono font-bold text-indigo-600 text-xs">{row.number}</span>
+                    <p className="text-[10px] text-slate-400 mt-0.5">{formatDateTime(order.createdAt)} · Tienda web</p>
                   </div>
                   <div className="flex-1 min-w-[150px]">
                     <p className="font-bold text-slate-900 text-sm">{order.customerName}</p>
@@ -601,7 +618,7 @@ export default function OrdersPage() {
         </div>
       ) : (
         <EmptyState icon={ClipboardList} title={showArchive ? 'Sin pedidos archivados' : 'Sin pedidos'}
-          message={search || statusFilter ? 'Probá con otra búsqueda o cambiá el filtro.' : 'Los pedidos aparecerán aquí cuando los clientes compren'} />
+          message={search || statusFilter || channel ? 'Probá con otra búsqueda o cambiá el filtro.' : 'Los pedidos aparecerán aquí cuando los clientes compren'} />
       )}
     </div>
   );

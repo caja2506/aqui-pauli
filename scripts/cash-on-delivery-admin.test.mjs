@@ -16,8 +16,12 @@ const require = createRequire(import.meta.url);
 const abs = relative => path.join(root, relative);
 const ADMIN = 'src/pages/admin/OrdersPage.jsx';
 const CUSTOMER = 'src/pages/store/MyOrdersPage.jsx';
+const DASHBOARD = 'src/pages/admin/DashboardPage.jsx';
+const WORKSPACE = 'src/pages/admin/OrderWorkspace.jsx';
+const MANUAL = 'src/components/admin/ManualOrderCard.jsx';
 const compiled = new Map(await Promise.all([
-  ADMIN, CUSTOMER, 'src/components/checkout/OrderPromotion.jsx', 'src/components/ui/ConfirmDialog.jsx',
+  ADMIN, CUSTOMER, MANUAL, DASHBOARD, WORKSPACE, 'src/utils/manualOrders.js', 'src/utils/saleOptions.js', 'src/utils/sales.js',
+  'src/components/checkout/OrderPromotion.jsx', 'src/components/ui/ConfirmDialog.jsx',
   'src/components/ui/StatusBadge.jsx', 'src/components/ui/EmptyState.jsx',
   'src/utils/constants.js', 'src/utils/formatters.js', 'src/utils/orderArchive.js',
 ].map(async relative => {
@@ -41,7 +45,7 @@ const childText = node => {
   return React.isValidElement(node) ? childText(node.props.children) : '';
 };
 
-function fixture({ relative = ADMIN, collectionState = {}, orders = [baseOrder], callable = async () => ({ data: { success: true } }), updateStatus = async () => {} } = {}) {
+function fixture({ relative = ADMIN, url = '/admin/pedidos', collectionState = {}, orders = [baseOrder], sales = [], changeManual = async () => {}, callable = async () => ({ data: { success: true } }), updateStatus = async () => {} } = {}) {
   const calls = { callable: [], status: [], firestoreWrites: [] };
   const slots = [];
   let hookIndex = 0;
@@ -50,8 +54,14 @@ function fixture({ relative = ADMIN, collectionState = {}, orders = [baseOrder],
   let html = '';
   const forbidden = name => () => { throw new Error(`External operation forbidden: ${name}`); };
   const modules = new Map([
+    [abs('src/components/admin/SaleForm.js'), { __esModule: true, default: () => 'Formulario manual' }],
+    [abs('src/pages/admin/SalesPage.js'), { __esModule: true, default: () => 'Resumen de ventas' }],
+    [abs('src/hooks/usePageTitle.js'), { __esModule: true, default() {} }],
     [abs('src/firebase.js'), { db: {}, functions: {} }],
-    [abs('src/hooks/useCollection.js'), { useCollection: () => ({ data: orders, loading: false, ...collectionState }) }],
+    [abs('src/hooks/useCollection.js'), { useCollection: name => ({
+      data: name === 'orders' ? orders : name === 'admin_sales' ? sales : [], loading: false, ...collectionState,
+    }) }],
+    [abs('src/services/salesService.js'), { manageSale: changeManual, saleError: error => error.message }],
     [abs('src/contexts/AuthContext.js'), { useAuth: () => ({ user: { uid: 'customer' }, loading: false }) }],
     [abs('src/services/orderService.js'), { updateOrderStatus: async (...args) => { calls.status.push(args); return updateStatus(...args); } }],
   ]);
@@ -62,7 +72,7 @@ function fixture({ relative = ADMIN, collectionState = {}, orders = [baseOrder],
     assert.ok(compiled.has(filename), `Unexpected import: ${path.relative(root, filename)}`);
     const module = { exports: {} }; cache.set(filename, module);
     const localRequire = name => {
-      if (name === 'react' && [abs(ADMIN), abs(CUSTOMER)].includes(filename)) return {
+      if (name === 'react' && [abs(ADMIN), abs(CUSTOMER), abs(MANUAL)].includes(filename)) return {
         ...React,
         useState(initial) {
           const index = hookIndex++;
@@ -108,7 +118,7 @@ function fixture({ relative = ADMIN, collectionState = {}, orders = [baseOrder],
   const Component = load(abs(relative)).default;
   function render() {
     hookIndex = 0; elements = []; dialogs = [];
-    html = renderToStaticMarkup(React.createElement(MemoryRouter, null, React.createElement(Component)));
+    html = renderToStaticMarkup(React.createElement(MemoryRouter, { initialEntries: [url] }, React.createElement(Component)));
     return html;
   }
   render();
@@ -372,4 +382,100 @@ test('Archivados permite buscar y consultar los pedidos sin editarlos ni operar 
   assert.match(page.html, /AP-COD-TEST/);
   assert.doesNotMatch(page.html, /PRUEBA-00/);
   assert.deepEqual(page.calls, { callable: [], status: [], firestoreWrites: [] });
+});
+
+const pendingSale = {
+  id: 'abcdefghij1234567890', channel: 'whatsapp', paymentMethod: 'sinpe', customerName: 'María',
+  contactId: 'crm-a', date: '2025-04-01', notes: 'Empacar para regalo', status: 'pending',
+  items: [{ productName: 'Licra negra', variantName: 'M', quantity: 1, price: 8500 }], total: 8500,
+};
+
+test('Pedidos intercala tienda y manuales, conserva anulados y filtra por canal', () => {
+  const sales = [pendingSale, { ...pendingSale, id: 'old', status: 'completed', channel: 'presencial' },
+    { ...pendingSale, id: 'vv', status: 'voided' }];
+  const page = fixture({ sales });
+  assert.match(text(page.html), /4 pedidos en total/);
+  assert.match(text(page.html), /Tienda web/);
+  assert.match(text(page.html), /Venta anulada/);
+  assert.equal(page.selector({ orderNumber: 'V-OLD' }).value, 'pagado');
+  assert.equal(page.selector({ orderNumber: 'V-VV' }), undefined);
+  assert.ok(page.html.indexOf(baseOrder.orderNumber) < page.html.indexOf('V-567890'));
+  const channel = page.elements.find(e => e.props['aria-label'] === 'Canal del pedido');
+  channel.props.onChange({ target: { value: 'presencial' } });
+  page.render();
+  assert.match(text(page.html), /1 de 4 pedidos/);
+  assert.doesNotMatch(page.html, /V-567890|AP-COD-TEST/);
+  assert.match(page.html, /V-OLD/);
+});
+
+test('una venta histórica avanza en preparación con el mismo ID sin volver a cobrar ni escribir en orders', async () => {
+  const calls = [];
+  const sale = { ...pendingSale, status: 'completed', id: baseOrder.id };
+  const page = fixture({ sales: [sale], changeManual: async data => calls.push(data) });
+  assert.ok(!page.button('Registrar pago'));
+  const selector = page.selector({ orderNumber: 'V-D-TEST' });
+  assert.equal(selector.value, 'pagado');
+  await selector.onChange({ target: { value: 'preparando' } });
+  assert.deepEqual(calls, [{ saleId: sale.id, action: 'stage', expectedOrderStatus: 'pagado', orderStatus: 'preparando' }]);
+  assert.deepEqual(page.calls, { callable: [], status: [], firestoreWrites: [] });
+});
+
+test('el cobro manual requiere confirmación y bloquea el segundo envío', async () => {
+  const calls = [];
+  const page = fixture({ orders: [], sales: [pendingSale], changeManual: async data => calls.push(data) });
+  page.button('Registrar pago').onClick();
+  page.render();
+  assert.match(text(page.html), /Confirmar pago recibido/);
+  assert.equal(calls.length, 0);
+  const submit = page.elements.find(e => e.type === 'form').props.onSubmit;
+  const event = { preventDefault() {} };
+  await Promise.all([submit(event), submit(event)]);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].action, 'collect');
+  assert.equal(calls[0].saleId, pendingSale.id);
+  assert.equal(calls[0].paymentMethod, 'sinpe');
+  assert.match(calls[0].date, /^\d{4}-\d\d-\d\d$/);
+});
+
+test('cancelar una reserva y anular una venta explican efectos distintos y piden confirmación', async () => {
+  for (const [status, label, action, description] of [
+    ['pending', 'Cancelar pedido', 'cancel', /quedarán libres/],
+    ['completed', 'Anular venta', 'void', /no se devuelve automáticamente/],
+  ]) {
+    const calls = [];
+    const page = fixture({ orders: [], sales: [{ ...pendingSale, status }], changeManual: async data => calls.push(data) });
+    page.elements.find(e => e.props['data-testid'] === 'manual-order-summary-' + pendingSale.id).props.onClick();
+    page.render();
+    assert.match(page.html, /Licra negra/);
+    assert.match(page.html, /Empacar para regalo/);
+    assert.match(page.html, /Ver cliente en CRM/);
+    page.button(label).onClick();
+    page.render();
+    assert.match(text(page.html), description);
+    assert.equal(calls.length, 0);
+    await page.elements.find(e => e.type === 'form').props.onSubmit({ preventDefault() {} });
+    assert.deepEqual(calls, [{ action, saleId: pendingSale.id }]);
+  }
+});
+
+test('el espacio de Pedidos conecta lista, creación y resumen mensual', () => {
+  const page = fixture({ relative: WORKSPACE, sales: [pendingSale] });
+  assert.match(page.html, /href="\/admin\/pedidos\/nuevo"/);
+  assert.match(page.html, /href="\/admin\/pedidos\/resumen"/);
+  assert.match(text(page.html), /2 pedidos en total/);
+  assert.match(text(page.html), /V-567890/);
+  assert.match(text(fixture({ relative: WORKSPACE, url: '/admin/pedidos/nuevo' }).html), /Formulario manual/);
+  assert.match(text(fixture({ relative: WORKSPACE, url: '/admin/pedidos/resumen' }).html), /Resumen de ventas/);
+});
+
+test('dashboard muestra pedidos manuales y web, ingresos de una sola venta y pendientes sin cobrar', () => {
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Costa_Rica' }).format(new Date());
+  const sales = [{ ...pendingSale, date: today }, { ...pendingSale, id: 'paid01', date: today, status: 'completed' }];
+  const page = fixture({ relative: DASHBOARD, sales, orders: [baseOrder, { ...baseOrder, id: 'old', archivedAsTest: true }] });
+  const content = text(page.html);
+  assert.match(content, /Pedidos Pendientes 2/);
+  assert.match(content, /Ventas del mes sin envío ₡8 500 Pedidos 3/);
+  assert.match(content, /V-PAID01/);
+  assert.match(content, /V-567890/);
+  assert.match(content, /AP-COD-TEST/);
 });

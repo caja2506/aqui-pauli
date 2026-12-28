@@ -1,12 +1,9 @@
 import { useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
-import { Check, ChevronLeft, ChevronRight, Plus, ReceiptText, X } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, ReceiptText, X } from 'lucide-react';
 import useSales from '../../hooks/useSales';
-import usePageTitle from '../../hooks/usePageTitle';
 import { costaRicaDate, summarizeSales } from '../../utils/sales';
 import { saleChannels } from '../../utils/saleOptions';
 import { formatCRC } from '../../utils/formatters';
-import SaleForm from '../../components/admin/SaleForm';
 import SaleHistory from '../../components/admin/SaleHistory';
 
 const card = 'bg-white border border-slate-200 rounded-2xl';
@@ -95,36 +92,16 @@ function MonthlyReport({ month, channel, onChange }) {
 }
 
 export default function SalesPage() {
-  usePageTitle('Ventas | Aquí Pauli');
-  const { state } = useLocation();
-  const navigate = useNavigate();
   const [month, setMonth] = useState(() => costaRicaDate().slice(0, 7));
   const [channel, setChannel] = useState('');
   const [notice, setNotice] = useState('');
-  const [initial, setInitial] = useState(() => state?.newSale ? state : null);
 
   function showReport(message = '') {
     setNotice(message);
-    setInitial(null);
-    if (state?.newSale) navigate('/admin/ventas', { replace: true, state: null });
     document.getElementById('admin-content')?.scrollTo(0, 0);
   }
 
-  if (initial) return <SaleForm initial={initial} onCancel={() => showReport()} onSaved={(result, date) => {
-    setMonth(date.slice(0, 7));
-    setChannel('');
-    showReport(result.status === 'voided' ? 'El registro ya estaba anulado.' :
-      'Venta registrada por ' + formatCRC(result.total) + '. Inventario actualizado.');
-  }}/>;
-
-  return <div className="mx-auto max-w-6xl space-y-4">
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <h1 className="font-black text-2xl text-slate-900 tracking-tight">Ventas del mes</h1>
-      <button onClick={() => { setInitial({}); document.getElementById('admin-content')?.scrollTo(0, 0); }}
-        className="inline-flex items-center gap-1.5 min-h-11 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold px-3 sm:px-4 text-sm">
-        <Plus size={17}/> Nueva venta
-      </button>
-    </div>
+  return <div className="space-y-4">
     {notice && <div role="status" className="flex items-center gap-2 bg-emerald-50 px-3 py-2 rounded-xl text-sm text-emerald-900">
       <Check className="size-4 shrink-0"/><span className="flex-1">{notice}</span>
       <button aria-label="Cerrar aviso" onClick={() => setNotice('')} className="p-1"><X size={17}/></button>
@@ -137,7 +114,7 @@ export default function SalesPage() {
         {Object.entries(saleChannels).map(([id, text]) => <option value={id} key={id}>{text}</option>)}
       </select>
     </div>
-    <p className="text-xs text-slate-600">Mes según la fecha de pago en Costa Rica. Incluye ventas externas y pedidos web pagados en su totalidad. Excluye adelantos y anulaciones.</p>
+    <p className="text-xs text-slate-600">Mes según la fecha de pago en Costa Rica. Incluye los pedidos manuales y de la web con pago completo. Excluye adelantos, reservas y anulaciones.</p>
     <MonthlyReport key={month} month={month} channel={channel} onChange={showReport}/>
   </div>;
 }

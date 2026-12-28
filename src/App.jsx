@@ -35,7 +35,6 @@ import DashboardPage from './pages/admin/DashboardPage';
 import BrandsPage from './pages/admin/BrandsPage';
 import CategoriesPage from './pages/admin/CategoriesPage';
 import ProductsPage from './pages/admin/ProductsPage';
-import OrdersPage from './pages/admin/OrdersPage';
 import DiscountCardsPage from './pages/admin/DiscountCardsPage';
 import CrmPage from './pages/admin/CrmPage';
 import ShippingPage from './pages/admin/ShippingPage';
@@ -46,7 +45,7 @@ import TilopayPilotPage from './pages/admin/TilopayPilotPage';
 const AssistantPage = React.lazy(() => import('./pages/admin/AssistantPage'));
 const ConsultationsPage = React.lazy(() => import('./pages/admin/ConsultationsPage'));
 const PurchasesPage = React.lazy(() => import('./pages/admin/PurchasesPage'));
-const SalesPage = React.lazy(() => import('./pages/admin/SalesPage'));
+const OrderWorkspace = React.lazy(() => import('./pages/admin/OrderWorkspace'));
 const InventoryPage = React.lazy(() => import('./pages/admin/InventoryPage'));
 
 // ========================================
@@ -197,14 +196,15 @@ export default function App() {
               <PurchasesPage />
             </React.Suspense>
           } />
-          <Route path="ventas" element={
-            <React.Suspense fallback={<p role="status">Cargando ventas…</p>}>
-              <SalesPage />
-            </React.Suspense>
-          } />
+          {['pedidos', 'pedidos/nuevo', 'pedidos/resumen', 'ventas'].map(path => (
+            <Route key={path} path={path} element={
+              <React.Suspense fallback={<p role="status">Cargando pedidos…</p>}>
+                <OrderWorkspace />
+              </React.Suspense>
+            } />
+          ))}
           <Route path="productos" element={<ProductsPage />} />
           <Route path="precios" element={<PricingPage />} />
-          <Route path="pedidos" element={<OrdersPage />} />
           <Route path="crm" element={<CrmPage />} />
           <Route path="crm/tarjetitas" element={<DiscountCardsPage />} />
           <Route path="envios" element={<ShippingPage />} />
