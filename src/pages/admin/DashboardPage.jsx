@@ -6,7 +6,8 @@ import { formatCRC } from '../../utils/formatters';
 
 export default function DashboardPage() {
   const { data: products } = useCollection('products');
-  const { data: orders, loading, error } = useCollection('orders');
+  const { data: allOrders, loading, error } = useCollection('orders');
+  const orders = allOrders.filter(order => order.archivedAsTest !== true);
   const month = costaRicaDate().slice(0, 7);
   const sales = useCollection('admin_sales', {
     whereConditions: [['date', '>=', month + '-01'], ['date', '<=', month + '-31']],

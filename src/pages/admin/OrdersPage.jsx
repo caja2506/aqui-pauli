@@ -41,8 +41,39 @@ function cashStatusOptions(order) {
   return options;
 }
 
+const hasTilopay = order => order?.paymentMethod === 'tilopay' || (!!order && Object.hasOwn(order, 'tilopay'));
+
+// Refleja validTilopayFulfillmentUpdate de Firestore. La pasarela controla
+// el pago y el servidor registra el movimiento de inventario antes del envío.
+function tilopayStatusOptions(order) {
+  const { status, paymentStatus, tilopay, fulfillment, paymentTransactionId } = order;
+  if (status === ORDER_STATUS.PENDIENTE_PAGO && paymentStatus === 'pendiente'
+      && !Object.hasOwn(order, 'tilopay') && !Object.hasOwn(order, 'inventoryReservation')) {
+    return [status, ORDER_STATUS.CANCELADO];
+  }
+  const key = tilopay?.paidAttemptKey;
+  const attempt = tilopay?.attemptsById?.[key];
+  if (!key || !paymentTransactionId || paymentStatus !== 'pagado' || order.reconciliationResult !== 'tilopay_consult'
+      || tilopay.status !== 'approved' || tilopay.reconciliationNeedsReview || tilopay.duplicatePaymentNeedsReview
+      || tilopay.legacyNeedsReview || attempt?.schemaVersion !== 2 || attempt.mode !== 'live'
+      || attempt.status !== 'approved' || attempt.financialEvidence !== 'captured' || attempt.reconciliationNeedsReview
+      || attempt.idTilopay !== paymentTransactionId || fulfillment?.version !== 1 || fulfillment.state !== 'applied'
+      || fulfillment.paidAttemptKey !== key || fulfillment.paymentTransactionId !== paymentTransactionId) return [status];
+  if (status === ORDER_STATUS.POR_PREPARAR) return [status, ORDER_STATUS.ENVIADO];
+  if (status === ORDER_STATUS.ENVIADO) return [status, ORDER_STATUS.ENTREGADO];
+  return [status];
+}
+
+function orderError(error, fallback) {
+  if (error?.code?.endsWith('permission-denied') || /insufficient permissions/i.test(error?.message)) {
+    return 'No se permite este cambio. Actualizá el pedido y revisá el estado del pago.';
+  }
+  return error?.message || fallback;
+}
+
 export default function OrdersPage() {
-  const { data: orders, loading } = useCollection('orders', { orderByField: 'createdAt', orderDirection: 'desc' });
+  const { data: allOrders, loading, error: loadError, retry } = useCollection('orders', { orderByField: 'createdAt', orderDirection: 'desc' });
+  const orders = allOrders.filter(order => order.archivedAsTest !== true);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [expandedOrder, setExpandedOrder] = useState(null);
@@ -70,6 +101,7 @@ export default function OrdersPage() {
     }
   };
   const [editForm, setEditForm] = useState({});
+  const notesOnly = !!editingOrder && hasTilopay(orders.find(order => order.id === editingOrder));
 
   const filteredOrders = orders.filter(o => {
     const s = search.toLowerCase();
@@ -96,7 +128,7 @@ export default function OrdersPage() {
       setCashAction({ orderId: '', action: '', pending: false, error: '' });
     } catch (error) {
       setCashAction({ orderId: order.id, action, pending: false,
-        error: error?.message || 'No se pudo actualizar el pedido contra entrega. Intentá de nuevo.' });
+        error: orderError(error, 'No se pudo actualizar el pedido contra entrega. Intentá de nuevo.') });
     } finally {
       cashActionInFlight.current = false;
     }
@@ -104,9 +136,10 @@ export default function OrdersPage() {
 
   const handleStatusChange = async (orderId, newStatus) => {
     const order = orders.find(item => item.id === orderId);
-    if (order?.paymentMethod === 'contra_entrega') {
-      if (cashActionInFlight.current || statusActionInFlight.current
-          || !cashStatusOptions(order).includes(newStatus) || newStatus === order.status) return;
+    if (!order || cashActionInFlight.current || statusActionInFlight.current || newStatus === order.status) return;
+    if (hasTilopay(order) && !tilopayStatusOptions(order).includes(newStatus)) return;
+    if (order.paymentMethod === 'contra_entrega') {
+      if (!cashStatusOptions(order).includes(newStatus)) return;
       if (newStatus === ORDER_STATUS.CANCELADO) return openCashConfirmation(order, 'cancel');
     }
     statusActionInFlight.current = true;
@@ -116,7 +149,7 @@ export default function OrdersPage() {
       setStatusAction({ orderId: '', pending: false, error: '' });
     } catch (error) {
       setStatusAction({ orderId, pending: false,
-        error: error?.message || 'No se pudo cambiar el estado del pedido. Intentá de nuevo.' });
+        error: orderError(error, 'No se pudo cambiar el estado del pedido. Intentá de nuevo.') });
     } finally {
       statusActionInFlight.current = false;
     }
@@ -163,7 +196,8 @@ export default function OrdersPage() {
   };
 
   const handleDeleteOrder = (orderId, orderNumber) => {
-    if (orders.find(order => order.id === orderId)?.paymentMethod === 'contra_entrega') return;
+    const order = orders.find(item => item.id === orderId);
+    if (!order || hasTilopay(order) || order.paymentMethod === 'contra_entrega' || order.cashOnDelivery) return;
     setConfirmDelete({
       isOpen: true,
       title: 'Eliminar Pedido',
@@ -175,7 +209,7 @@ export default function OrdersPage() {
           if (expandedOrder === orderId) setExpandedOrder(null);
         } catch (err) {
           console.error('Error deleting order:', err);
-          alert('Error al eliminar: ' + (err.message || err));
+          alert(orderError(err, 'No se pudo eliminar el pedido.'));
         }
       },
     });
@@ -194,20 +228,31 @@ export default function OrdersPage() {
 
   const handleSaveEdit = async () => {
     try {
-      await updateDoc(doc(db, 'orders', editingOrder), {
+      const customer = notesOnly ? {} : {
         customerName: editForm.customerName,
         customerPhone: editForm.customerPhone,
         customerEmail: editForm.customerEmail,
         'shippingAddress.señas': editForm.address,
+      };
+      await updateDoc(doc(db, 'orders', editingOrder), {
+        ...customer,
         notes: editForm.notes,
         updatedAt: new Date().toISOString(),
       });
       setEditingOrder(null);
     } catch (err) {
       console.error('Error updating order:', err);
-      alert('Error al guardar: ' + err.message);
+      alert(orderError(err, 'No se pudieron guardar los cambios.'));
     }
   };
+
+  if (loading) return <p role="status">Cargando pedidos…</p>;
+  if (loadError) return (
+    <div role="alert" className="rounded-2xl border border-rose-100 bg-white p-5 text-sm">
+      <p>No se pudieron cargar los pedidos. Revisá la conexión y los permisos de tu cuenta.</p>
+      <button type="button" onClick={retry} className="mt-3 font-semibold text-rose-700">Volver a intentar</button>
+    </div>
+  );
 
   const paymentStatusColors = {
     pendiente: 'bg-yellow-100 text-yellow-700',
@@ -256,11 +301,11 @@ export default function OrdersPage() {
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={() => setEditingOrder(null)}>
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md" onClick={e => e.stopPropagation()}>
             <div className="p-4 border-b flex items-center justify-between">
-              <span className="text-sm font-bold text-slate-700">Editar Pedido</span>
+              <span className="text-sm font-bold text-slate-700">{notesOnly ? 'Editar notas del pedido' : 'Editar Pedido'}</span>
               <button onClick={() => setEditingOrder(null)} className="text-slate-400 hover:text-slate-600 text-lg font-bold">×</button>
             </div>
             <div className="p-4 space-y-3">
-              {[{label: 'Nombre', key: 'customerName'}, {label: 'Teléfono', key: 'customerPhone'}, {label: 'Email', key: 'customerEmail'}, {label: 'Dirección/Señas', key: 'address'}].map(f => (
+              {!notesOnly && [{label: 'Nombre', key: 'customerName'}, {label: 'Teléfono', key: 'customerPhone'}, {label: 'Email', key: 'customerEmail'}, {label: 'Dirección/Señas', key: 'address'}].map(f => (
                 <div key={f.key}>
                   <label className="text-xs font-bold text-slate-500 block mb-1">{f.label}</label>
                   <input
@@ -290,7 +335,7 @@ export default function OrdersPage() {
 
       <div className="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm">
         <h2 className="font-black text-2xl text-slate-800 tracking-tight">Pedidos</h2>
-        <p className="text-sm text-slate-400 mt-1">{orders.length} pedido{orders.length !== 1 ? 's' : ''} totales</p>
+        <p className="text-sm text-slate-400 mt-1">{orders.length} {orders.length === 1 ? 'pedido' : 'pedidos'} en total</p>
       </div>
 
       <div className="flex flex-wrap gap-3">
@@ -320,7 +365,8 @@ export default function OrdersPage() {
             const canConfirmCash = isCashOnDelivery && order.paymentStatus === 'pendiente' && order.status !== 'cancelado';
             const cashBusy = cashAction.pending && cashAction.orderId === order.id;
             const statusBusy = statusAction.pending && statusAction.orderId === order.id;
-            const visibleStatusFlow = isCashOnDelivery ? cashStatusOptions(order) : STATUS_FLOW;
+            const isTilopay = hasTilopay(order);
+            const visibleStatusFlow = isTilopay ? tilopayStatusOptions(order) : isCashOnDelivery ? cashStatusOptions(order) : STATUS_FLOW;
 
             return (
               <div key={order.id} className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
@@ -339,7 +385,7 @@ export default function OrdersPage() {
                   {order.paymentStatus === 'verificado' && <span className="text-[9px] font-bold bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded-full">✅ Verificado</span>}
                   {order.paymentStatus === 'verificando' && <span className="text-[9px] font-bold bg-amber-100 text-amber-700 px-2 py-0.5 rounded-full">⏳ Verificando</span>}
                   {order.paymentStatus === 'parcial' && <span className="text-[9px] font-bold bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full">Apartado recibido · saldo pendiente</span>}
-                  {order.paymentStatus === 'revision_humana' && !isCashOnDelivery && (
+                  {order.paymentStatus === 'revision_humana' && !isCashOnDelivery && !isTilopay && (
                     <span className="text-[9px] font-bold bg-orange-100 text-orange-700 px-2 py-0.5 rounded-full flex items-center gap-1">
                       👁️ SINPE - Revisión
                       <button onClick={e => { e.stopPropagation(); handlePaymentAction(order.id, 'approve'); }} className="ml-1 bg-emerald-500 text-white px-1.5 py-0.5 rounded-full hover:bg-emerald-600 text-[8px]" title="Aprobar pago">✓</button>
@@ -351,13 +397,13 @@ export default function OrdersPage() {
                   {isCashOnDelivery && order.paymentStatus === 'pagado' && <span className="text-[9px] font-bold bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded-full">💵 Efectivo recibido</span>}
                   <StatusBadge status={order.status} />
                   <span className="text-sm font-black text-slate-900 min-w-[90px] text-right">{formatCRC(total)}</span>
-                  <select aria-label={`Estado del pedido ${order.orderNumber}`} value={order.status} disabled={isCashOnDelivery && (cashAction.pending || statusAction.pending || visibleStatusFlow.length < 2)} onChange={e => { e.stopPropagation(); return handleStatusChange(order.id, e.target.value); }} onClick={e => e.stopPropagation()} className="text-xs px-3 py-2 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500 font-bold disabled:opacity-50">
+                  <select aria-label={`Estado del pedido ${order.orderNumber}`} value={order.status} disabled={cashAction.pending || statusAction.pending || visibleStatusFlow.length < 2} onChange={e => { e.stopPropagation(); return handleStatusChange(order.id, e.target.value); }} onClick={e => e.stopPropagation()} className="text-xs px-3 py-2 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500 font-bold disabled:opacity-50">
                     {visibleStatusFlow.map(s => (<option key={s} value={s}>{ORDER_STATUS_LABELS[s]}</option>))}
                   </select>
-                  <button onClick={e => { e.stopPropagation(); handleEditOrder(order); }} className="p-2 hover:bg-blue-50 rounded-xl transition-colors" title="Editar pedido">
+                  <button onClick={e => { e.stopPropagation(); handleEditOrder(order); }} className="p-2 hover:bg-blue-50 rounded-xl transition-colors" title={isTilopay ? 'Editar notas del pedido' : 'Editar pedido'}>
                     <Edit3 className="w-4 h-4 text-blue-500" />
                   </button>
-                  {!isCashOnDelivery && <button onClick={e => { e.stopPropagation(); e.preventDefault(); handleDeleteOrder(order.id, order.orderNumber); }} className="p-2 hover:bg-red-50 rounded-xl transition-colors" title="Eliminar pedido">
+                  {!isCashOnDelivery && !order.cashOnDelivery && !isTilopay && <button onClick={e => { e.stopPropagation(); e.preventDefault(); handleDeleteOrder(order.id, order.orderNumber); }} className="p-2 hover:bg-red-50 rounded-xl transition-colors" title="Eliminar pedido">
                     <Trash2 className="w-4 h-4 text-red-400" />
                   </button>}
                 </div>
@@ -425,7 +471,7 @@ export default function OrdersPage() {
                                   <CheckCircle className="w-3 h-3" /> {cashBusy ? 'Registrando…' : 'Confirmar efectivo recibido'}
                                 </button>
                               )}
-                              {order.paymentStatus === 'verificando' && !isCashOnDelivery && order.paymentMethod !== 'paypal' && !order.paypal && (
+                              {order.paymentStatus === 'verificando' && !isCashOnDelivery && !isTilopay && order.paymentMethod !== 'paypal' && !order.paypal && (
                                 <div className="flex gap-2">
                                   <button onClick={() => handleApprovePayment(order.id)} className="flex items-center gap-1 text-[10px] font-bold bg-green-600 text-white px-3 py-1.5 rounded-lg hover:bg-green-700 transition-colors">
                                     <CheckCircle className="w-3 h-3" /> Aprobar
@@ -443,7 +489,11 @@ export default function OrdersPage() {
                               )}
                             </div>
 
-                            {order.paymentMethod === 'contra_entrega' ? (
+                            {isTilopay ? (
+                              <p className="p-4 border-b border-slate-100 text-sm text-blue-900 bg-blue-50">
+                                Tilopay verifica el pago automáticamente. Para avanzar con el envío, el pago y el inventario deben estar confirmados.
+                              </p>
+                            ) : order.paymentMethod === 'contra_entrega' ? (
                               <div className="p-4 border-b border-slate-100 text-sm text-blue-900 bg-blue-50" data-testid="admin-cash-on-delivery">
                                 {order.status === 'cancelado'
                                   ? 'Pedido contra entrega cancelado.'

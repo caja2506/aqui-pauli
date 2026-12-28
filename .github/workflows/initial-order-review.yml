@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   review:
-    if: github.repository == 'caja2506/aqui-pauli' && github.event.before == '2499ba19f1481408f77183741ae7d4909716e994'
+    if: github.repository == 'caja2506/aqui-pauli' && github.event.before == '00f65e048e8f7208a6650148ab616be02911885b'
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
@@ -21,7 +21,7 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci --prefix functions --ignore-scripts --no-fund --no-audit
-      - name: Count orders and check for payment and inventory activity
+      - name: Verify payment markers and reconcile reservation counters without writing
         run: node scripts/initial-order-review.cjs
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_AQUI_PAULI }}

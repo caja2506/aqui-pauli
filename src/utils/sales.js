@@ -112,7 +112,7 @@ export function salesForMonth({ orders = [], sales = [], costs = [], month, chan
   const overrides = new Map(costs.map(c => [c.id, c]));
   const result = new Map();
   function include(entry, web) {
-    if (!entry.id || (channel && channel !== (web ? 'web' : entry.channel))) return;
+    if (entry.archivedAsTest === true || !entry.id || (channel && channel !== (web ? 'web' : entry.channel))) return;
     const date = web ? paymentDay(entry) : costaRicaDate(entry.date ?? null);
     if (!date || date.slice(0, 7) !== month) return;
     const source = web && entry.itemsSummary?.length ? entry.itemsSummary : entry.items;
