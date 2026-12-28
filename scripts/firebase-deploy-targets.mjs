@@ -44,8 +44,9 @@ export function firebaseDeployTargets(changedPaths, indexBefore = '', indexAfter
   const isolatedInventory = !changedPaths.includes('functions/index.js')
     || (indexBefore && indexAfter && withoutInventory(indexBefore) === withoutInventory(indexAfter));
   if (isolatedInventory && backendPaths.some(path => inventoryFiles.includes(path))
-      && backendPaths.every(path => [...inventoryFiles, 'functions/index.js'].includes(path))) {
-    return 'functions:default:manageInventoryItem';
+      && backendPaths.every(path => [...inventoryFiles, 'functions/index.js', 'firestore.rules',
+        'functions/test/firestore-payments.emulator.test.js'].includes(path))) {
+    return (backendPaths.includes('firestore.rules') ? 'firestore:rules,' : '') + 'functions:default:manageInventoryItem';
   }
   const photoFiles = ['functions/adminPhotos.js', 'functions/lib/adminPhotos.js',
     'functions/lib/checkPhotoStorage.js', 'functions/test/adminPhotos.test.js'];

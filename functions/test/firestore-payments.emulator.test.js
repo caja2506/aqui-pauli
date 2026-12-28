@@ -428,4 +428,46 @@ describe("reglas de pagos (Firestore Emulator)", { skip: !process.env.FIRESTORE_
     await assertFails(sdk.setDoc(sdk.doc(db("owner"), "products/p1"), { basePrice: 1 }));
     await assertSucceeds(sdk.setDoc(sdk.doc(db("owner"), "crm_contacts/owner"), { displayName: "Ana" }));
   });
+
+  test("el admin puede crear una prenda con variantes, editar fotos, ajustar stock y cambiar la publicación", async () => {
+    const admin = db("admin");
+    const product = sdk.doc(admin, "products/sol");
+    const variant = sdk.doc(admin, "products/sol/variants/azul");
+    const batch = sdk.writeBatch(admin);
+    batch.set(product, { name: "Licra", active: false, deleted: false });
+    batch.set(variant, { name: "Azul / M", stock: 2, reservedStock: 0, active: true });
+    await assertSucceeds(batch.commit());
+    await assertSucceeds(sdk.updateDoc(product, { name: "Sol", images: ["https://example.test/sol.jpg"], active: true }));
+    await assertSucceeds(sdk.updateDoc(variant, { stock: 3, imageUrl: "https://example.test/azul.jpg" }));
+    await assertSucceeds(sdk.updateDoc(product, { active: false }));
+    await assertSucceeds(sdk.setDoc(sdk.doc(admin, "products/sol/variants/roja"), { deleted: false, stock: 1 }));
+    for (const client of [db("owner"), env.unauthenticatedContext().firestore()]) {
+      for (const ref of [product, variant]) {
+        const item = sdk.doc(client, ref.path);
+        await assertSucceeds(sdk.getDoc(item));
+        await assertFails(sdk.updateDoc(item, { active: true }));
+        await assertFails(sdk.deleteDoc(item));
+      }
+    }
+  });
+
+  test("ni el admin puede eliminar, archivar ni restaurar productos o variantes directamente desde el navegador", async () => {
+    const admin = db("admin");
+    for (const key of ["products/sol", "products/sol/variants/azul"]) {
+      const ref = sdk.doc(admin, key);
+      await assertFails(sdk.setDoc(ref, { name: "Sol", deleted: true }));
+      await assertSucceeds(sdk.setDoc(ref, { name: "Sol", active: true }));
+      await assertFails(sdk.updateDoc(ref, { active: false, deleted: true }));
+      await assertFails(sdk.setDoc(ref, { deleted: "true" }, { merge: true }));
+      await assertFails(sdk.deleteDoc(ref));
+      await env.withSecurityRulesDisabled(async ctx => {
+        await sdk.updateDoc(sdk.doc(ctx.firestore(), key), { active: false, deleted: true });
+      });
+      await assertFails(sdk.updateDoc(ref, { deleted: false }));
+      await assertFails(sdk.updateDoc(ref, { deleted: sdk.deleteField() }));
+      await assertFails(sdk.setDoc(ref, { name: "Reemplazo", active: true }));
+      await assertFails(sdk.updateDoc(ref, { active: true }));
+      await assertFails(sdk.deleteDoc(ref));
+    }
+  });
 });

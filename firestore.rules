@@ -24,14 +24,27 @@ service cloud.firestore {
     }
 
     // --- Catálogo público (lectura abierta) ---
+    // Solo el servidor puede retirar o restaurar modelos y variantes.
+    function canCreateCatalogItem() {
+      return isAdmin() && request.resource.data.get('deleted', false) == false;
+    }
+
+    function canEditCatalogItem() {
+      return isAdmin() && resource.data.get('deleted', false) == false
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['deleted']);
+    }
+
     match /products/{productId} {
       allow read: if true;
-      allow create, update: if isAdmin();
-      allow delete: if isAdmin();
+      allow create: if canCreateCatalogItem();
+      allow update: if canEditCatalogItem();
+      allow delete: if false;
 
       match /variants/{variantId} {
         allow read: if true;
-        allow create, update, delete: if isAdmin();
+        allow create: if canCreateCatalogItem();
+        allow update: if canEditCatalogItem();
+        allow delete: if false;
       }
     }
 
