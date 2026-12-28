@@ -46,6 +46,23 @@ async function check() {
     info = await api(endpoint, { location: 'US-CENTRAL1' });
     if (info.status === 409) info = await api(endpoint);
   }
+  // A deployment identity can have Storage access without having the separate
+  // Firebase permission to manage the default bucket. Never create on 403.
+  if (info.status === 403 && info.reason === 'IAM_PERMISSION_DENIED') {
+    phase = 'existing-bucket-metadata';
+    const gcs = await api('https://storage.googleapis.com/storage/v1/b/' + expected +
+      '?fields=name,location,storageClass,projectNumber');
+    if (gcs.status !== 200) {
+      phase = 'linked-storage-rules';
+      const rules = await api('https://firebaserules.googleapis.com/v1/projects/' + project +
+        '/releases/firebase.storage/' + expected);
+      console.log('Storage check bucket rules status', rules.status);
+      phase = 'existing-bucket-metadata';
+      throw Error();
+    }
+    if (String(gcs.result.projectNumber) !== '1030890568878' || gcs.result.storageClass !== 'STANDARD') throw Error();
+    info = { status: 200, result: { location: gcs.result.location, bucket: gcs.result } };
+  }
   if (![200, 201].includes(info.status)) throw Error();
   const region = info.result.location?.toUpperCase();
   console.log('Storage check default bucket location', permitted(region));
