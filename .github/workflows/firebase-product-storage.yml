@@ -1,32 +1,23 @@
 name: Verify Firebase product storage
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/firebase-product-storage.yml'
-      - 'scripts/product-storage-check.cjs'
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
+  id-token: write
 
 concurrency: firebase-product-storage
 
 jobs:
-  ensure-storage:
+  verify:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 4
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '22'
-      - run: npm ci --prefix functions --ignore-scripts --no-fund --no-audit
-      - name: Ensure the default bucket and check a temporary image
-        env:
-          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_AQUI_PAULI }}
+      - name: Verify a temporary image through the deployed application
         run: node scripts/product-storage-check.cjs
