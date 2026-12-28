@@ -77,10 +77,32 @@ export function loadInventoryItem(productId) {
   return send({ action: 'get', productId }, auth.currentUser);
 }
 
-export async function saveInventoryItem(original, draft) {
+function confirmation(pin) {
+  if (typeof pin !== 'string' || !/^[0-9]{4}$/.test(pin)) throw new Error('Ingresá los 4 dígitos de la contraseña.');
+  return { pin };
+}
+
+export function archivesVariants(original, draft) {
+  const archived = new Set(original.variants.filter(v => v.archived).map(v => v.id));
+  return draft.variants.some(v => v.archived && !archived.has(v.id));
+}
+
+export async function deleteInventoryItem(original, pin, variantId) {
+  if (variantId !== undefined && (typeof variantId !== 'string' || !variantId.trim() ||
+      !original.variants.some(row => row.id === variantId))) throw new Error('Revisá la variante seleccionada.');
+  const target = variantId === undefined ? { action: 'deleteProduct' } : { action: 'deleteVariant', variantId };
+  return send({ ...target, productId: original.productId, version: original.version, ...confirmation(pin) }, auth.currentUser);
+}
+
+export function restoreInventoryItem(product) {
+  return send({ action: 'restoreProduct', productId: product.id, deletedAt: product.inventoryDeletedAt }, auth.currentUser);
+}
+
+export async function saveInventoryItem(original, draft, pin) {
   const user = auth.currentUser;
   checkSession(user);
   const { product, variants } = normalizeInventoryEdit(original, draft, { local: true });
+  const approval = archivesVariants(original, { variants }) ? confirmation(pin) : {};
   // Subir en serie para no saturar la conexión del celular. Se reutilizan los enlaces anteriores.
   for (const [i, value] of product.images.entries()) {
     if (typeof value !== 'string') {
@@ -94,7 +116,7 @@ export async function saveInventoryItem(original, draft) {
       row.imageUrl = await photoUrl(row.imageUrl);
     }
   }
-  return send({ action: 'save', productId: original.productId, version: original.version, product, variants }, user);
+  return send({ action: 'save', productId: original.productId, version: original.version, product, variants, ...approval }, user);
 }
 
 export function inventoryEditError(error) {

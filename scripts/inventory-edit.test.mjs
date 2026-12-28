@@ -22,6 +22,8 @@ const original = {
   variants: [option, { ...option, id: 'red', name: 'Roja / L', sku: 'SOL-L', stock: 0, reservedStock: 0, cost: null }],
 };
 const receipt = { productId: 'sol', name: 'Licra Sol', visibility: 'hidden', subcategory: 'leggings' };
+const testPin = '0582';
+const deleted = { id: original.productId, inventoryDeletedAt: '2026-12-12T12:00:00.000Z', deleted: true, name: 'Licra Sol' };
 
 function setup({ onUpload, onSave } = {}) {
   const auth = { currentUser: { uid: 'admin', isAnonymous: false } };
@@ -38,7 +40,7 @@ function setup({ onUpload, onSave } = {}) {
         return async data => {
           calls.push(structuredClone(data));
           if (data.action === 'get') return { data: structuredClone(original) };
-          assert.equal(data.action, 'save');
+          assert.ok(['save', 'deleteProduct', 'deleteVariant', 'restoreProduct'].includes(data.action));
           await onSave?.(data);
           return { data: receipt };
         };
@@ -147,6 +149,9 @@ test('sin sesión o con una cuenta anónima no se leen costos, suben archivos ni
     draft.product.images.push(image('foto'));
     await assert.rejects(app.loadInventoryItem('sol'));
     await assert.rejects(app.saveInventoryItem(original, draft));
+    await assert.rejects(async () => app.deleteInventoryItem(original, testPin));
+    await assert.rejects(async () => app.deleteInventoryItem(original, testPin, 'red'));
+    await assert.rejects(async () => app.restoreInventoryItem(deleted));
     assert.deepEqual(app.calls, []);
     assert.deepEqual(app.uploads, []);
   }
@@ -198,4 +203,87 @@ test('un conflicto de versión se comunica a la administradora sin reintentar la
     return true;
   });
   assert.deepEqual(app.calls.map(c => c.action), ['get', 'save']);
+});
+
+test('eliminar distingue el producto de una sola variante y solo envía la identificación, versión y PIN', async () => {
+  for (const variantId of [undefined, 'red']) {
+    const app = setup();
+    const current = await app.loadInventoryItem('sol');
+    if (variantId === undefined) current.variants[0].reservedStock = 0;
+    assert.deepEqual(await app.deleteInventoryItem(current, testPin, variantId), receipt);
+    const target = variantId === undefined ? { action: 'deleteProduct' } : { action: 'deleteVariant', variantId };
+    assert.deepEqual(app.calls, [{ action: 'get', productId: 'sol' },
+      { ...target, productId: 'sol', version: 'v1', pin: testPin }]);
+    assert.deepEqual(app.uploads, []);
+  }
+});
+
+test('restaurar usa la marca de tiempo de la eliminación sin reenviar la ficha ni el PIN', async () => {
+  const app = setup();
+  await app.restoreInventoryItem(deleted);
+  assert.deepEqual(app.calls, [{ action: 'restoreProduct', productId: 'sol', deletedAt: deleted.inventoryDeletedAt }]);
+});
+
+test('un identificador de variante inválido jamás se interpreta como eliminar todo el producto', async () => {
+  const app = setup();
+  const current = structuredClone(original);
+  current.variants[0].reservedStock = 0;
+  for (const id of ['', ' ', 'desconocida', null, false, 0, ['red']]) {
+    await assert.rejects(async () => app.deleteInventoryItem(current, testPin, id));
+  }
+  assert.deepEqual(app.calls, []);
+});
+
+test('eliminar o archivar exige un PIN de cuatro dígitos antes de enviar datos o subir fotos', async () => {
+  const app = setup();
+  const current = structuredClone(original);
+  current.variants[0].reservedStock = 0;
+  const draft = structuredClone(current);
+  Object.assign(draft.variants[1], { archived: true, active: false });
+  draft.product.images.push(image('nueva'));
+  for (const pin of [undefined, null, '', 5858, ['5858'], '582', '05820', ' 0582', '0582\n', 'O582']) {
+    await assert.rejects(async () => app.deleteInventoryItem(current, pin));
+    await assert.rejects(async () => app.deleteInventoryItem(current, pin, 'red'));
+    await assert.rejects(async () => app.saveInventoryItem(current, draft, pin));
+  }
+  assert.deepEqual(app.calls, []);
+  assert.deepEqual(app.uploads, []);
+});
+
+test('una confirmación cubre el archivado de varias tallas aun si se reordenan', async () => {
+  const app = setup();
+  const current = structuredClone(original);
+  current.variants.push({ ...current.variants[1], id: 'green', name: 'Verde / S', sku: 'SOL-S' });
+  const draft = structuredClone(current);
+  for (const row of draft.variants.slice(1)) Object.assign(row, { archived: true, active: false });
+  draft.variants.reverse();
+  await app.saveInventoryItem(current, draft, testPin);
+  assert.deepEqual(app.calls, [{ action: 'save', ...draft, pin: testPin }]);
+});
+
+test('editar, reordenar o restaurar una talla ya archivada nunca envía el PIN', async () => {
+  const app = setup();
+  const current = structuredClone(original);
+  Object.assign(current.variants[1], { archived: true, active: false });
+  const draft = structuredClone(current);
+  draft.product.name = 'Sol nuevo';
+  draft.variants.reverse();
+  await app.saveInventoryItem(current, draft);
+  Object.assign(draft.variants[0], { archived: false, active: true });
+  await app.saveInventoryItem(current, draft, testPin);
+  assert.equal(app.calls.length, 2);
+  for (const call of app.calls) {
+    assert.equal(call.action, 'save');
+    assert.ok(!Object.hasOwn(call, 'pin'));
+  }
+});
+
+test('si el servidor rechaza el PIN no reintenta la eliminación ni muestra el valor enviado', async () => {
+  const denied = Object.assign(new Error('PIN incorrecto.'), { code: 'functions/invalid-argument' });
+  const app = setup({ onSave: () => { throw denied; } });
+  await assert.rejects(async () => app.deleteInventoryItem(original, testPin, 'red'), error => {
+    assert.equal(app.inventoryEditError(error), denied.message);
+    return true;
+  });
+  assert.equal(app.calls.length, 1);
 });

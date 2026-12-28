@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowUpRight, Boxes, Camera, Check, ChevronDown, PackagePlus, Pencil, Plus, Search, Settings2, SlidersHorizontal, Tag, X } from 'lucide-react';
+import { ArrowUpRight, Boxes, Camera, Check, ChevronDown, PackagePlus, Pencil, Plus, Search, Settings2, SlidersHorizontal, Tag, Trash2, Undo2, X } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useCollection } from '../../hooks/useCollection';
 import useInventory, { useInventoryView } from '../../hooks/useInventory';
@@ -10,6 +10,8 @@ import { sportswearTypes, sportswearType } from '../../utils/sportswear';
 import { formatCRC } from '../../utils/formatters';
 import { getVariantPrice } from '../../utils/productPrice';
 import { InventoryFilters, LeggingForm, MainPhotoForm, StockForm, SubcategoryForm, ViewForm } from '../../components/admin/InventoryForm';
+import DeleteProductDialog from '../../components/admin/DeleteProductDialog';
+import { inventoryEditError, restoreInventoryItem } from '../../services/inventoryEditService';
 import InventoryEditor from '../../components/admin/InventoryEditor';
 import LoadError from '../../components/ui/LoadError';
 
@@ -76,6 +78,7 @@ function Inventory({ uid, saved, products, categories, brands }) {
         <Check className="size-4 shrink-0"/><span className="flex-1 min-w-0 break-words">{notice}</span>
         <button aria-label="Cerrar aviso" className="p-1.5" onClick={() => setNotice('')}><X size={16}/></button>
       </div>}
+      <RemovedProducts products={products} onRestored={name => done('«' + name + '» volvió al inventario sin publicar.')}/>
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex gap-1 rounded-xl bg-slate-200/70 p-1">
@@ -145,6 +148,7 @@ function Inventory({ uid, saved, products, categories, brands }) {
             {Array.from(groups, ([product, items]) => <Model key={product.id} product={product} items={items} view={view}
               subcategory={subcategoryLabels.get(sportswearType(product, categoryById))}
               archived={data.variants[product.id].filter(v => v.deleted)}
+              onDelete={() => setModal({ remove: product.id })}
               onEdit={focusVariantId => setModal({ edit: product.id, focusVariantId })}
               onPhoto={() => setModal({ photo: product })}
               onClassify={() => setModal({ classify: product })} onAdjust={setModal}/>)}
@@ -162,6 +166,8 @@ function Inventory({ uid, saved, products, categories, brands }) {
         document.getElementById('admin-content')?.scrollTo(0, 0);
         done('Borrador guardado. Usá Editar para completar la ficha o publicarla.');
       }}/>}
+      {modal?.remove && <DeleteProductDialog productId={modal.remove} onClose={shared.onClose}
+        onDeleted={({ name }) => done('«' + name + '» se retiró de Inventario y de la tienda. Podés recuperarlo en Eliminados.')}/>}
       {modal?.edit && <InventoryEditor key={modal.edit} {...shared} productId={modal.edit}
         focusVariantId={modal.focusVariantId} onSaved={({ name }) => {
           done('Cambios guardados en «' + name + '». Si no aparece, revisá los filtros de la lista.');
@@ -173,7 +179,50 @@ function Inventory({ uid, saved, products, categories, brands }) {
   );
 }
 
-function Model({ product, items, view, subcategory, archived, onEdit, onPhoto, onClassify, onAdjust }) {
+function RemovedProducts({ products, onRestored }) {
+  const [restoring, setRestoring] = useState('');
+  const [error, setError] = useState('');
+  const lock = useRef(false);
+  const removed = products.filter(p => p.deleted && p.inventoryDeletedAt)
+    .sort((a, b) => String(b.inventoryDeletedAt).localeCompare(String(a.inventoryDeletedAt)));
+  if (!removed.length) return null;
+
+  async function restore(product) {
+    if (lock.current) return;
+    lock.current = true;
+    setRestoring(product.id);
+    setError('');
+    try {
+      const { name } = await restoreInventoryItem(product);
+      onRestored(name);
+    } catch (err) {
+      setError(inventoryEditError(err));
+    } finally {
+      lock.current = false;
+      setRestoring('');
+    }
+  }
+
+  return <details className="rounded-xl border border-slate-200 bg-white text-slate-700">
+    <summary className="cursor-pointer text-sm font-semibold px-3 py-3">Eliminados ({removed.length})</summary>
+    <div className="px-3 pb-2">
+      <p className="text-xs text-slate-600">Los productos se recuperan con sus tallas y existencias, sin publicarse en la tienda.</p>
+      {error && <p className="mt-2 text-sm text-red-800" role="alert">{error}</p>}
+      <ul className="mt-2 max-h-64 overflow-y-auto divide-y divide-slate-100">
+        {removed.map(p => <li key={p.id} className="flex gap-2 items-center justify-between py-1">
+          <span className="min-w-0 text-sm font-semibold break-words">{p.name}</span>
+          <button type="button" disabled={!!restoring} aria-label={'Restaurar sin publicar ' + p.name}
+            className={button + ' text-rose-700 bg-rose-50 hover:bg-rose-100 shrink-0 disabled:opacity-50'}
+            onClick={() => restore(p)}>
+            <Undo2 size={15}/>{restoring === p.id ? 'Restaurando…' : 'Restaurar'}
+          </button>
+        </li>)}
+      </ul>
+    </div>
+  </details>;
+}
+
+function Model({ product, items, view, subcategory, archived, onDelete, onEdit, onPhoto, onClassify, onAdjust }) {
   const returned = archived.find(v => v.stock > 0);
   const image = product.images?.[0] || items[0].variant?.imageUrl;
   const action = product.images?.[0] ? 'Cambiar foto' : 'Agregar foto';
@@ -202,10 +251,16 @@ function Model({ product, items, view, subcategory, archived, onEdit, onPhoto, o
             </Link>
           </div>
         </div>
-        <button type="button" onClick={() => onEdit()} aria-label={'Editar modelo ' + product.name}
-          className="inline-flex gap-1.5 items-center justify-center text-sm bg-rose-700 text-white font-bold min-h-11 px-3 rounded-xl shrink-0 hover:bg-rose-800">
-          <Pencil size={15}/>Editar
-        </button>
+        <div className="flex flex-col gap-1 shrink-0">
+          <button type="button" onClick={() => onEdit()} aria-label={'Editar modelo ' + product.name}
+            className="inline-flex gap-1.5 items-center justify-center text-sm bg-rose-700 text-white font-bold min-h-11 px-3 rounded-xl hover:bg-rose-800">
+            <Pencil size={15}/>Editar
+          </button>
+          <button type="button" onClick={onDelete} aria-label={'Eliminar producto ' + product.name}
+            className="inline-flex gap-1 items-center justify-center text-xs font-semibold min-h-10 rounded-xl text-red-700 hover:bg-red-50">
+            <Trash2 size={14}/>Eliminar
+          </button>
+        </div>
       </div>
       {!!archived.length && <button type="button" onClick={() => onEdit((returned || archived[0]).id)}
         className={'px-3 sm:px-5 text-left min-h-11 text-xs font-semibold w-full ' +

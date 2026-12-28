@@ -3,7 +3,7 @@ import { ArrowLeft, Check, ImagePlus, Star, X } from 'lucide-react';
 import { minimumCatalogPrice } from '../../../functions/lib/catalogSafety.mjs';
 import { formatCRC } from '../../utils/formatters';
 import { sportswearType, sportswearTypes } from '../../utils/sportswear';
-import { loadInventoryItem, saveInventoryItem, inventoryEditError, reviewInventoryEdit } from '../../services/inventoryEditService';
+import { archivesVariants, loadInventoryItem, saveInventoryItem, inventoryEditError, reviewInventoryEdit } from '../../services/inventoryEditService';
 import ProductPhotoField, { PhotoPreview } from './ProductPhotoField';
 import InventoryVariants from './InventoryVariants';
 
@@ -170,6 +170,9 @@ function EditForm({ original, categories, brands, focusVariantId, onSaved, onClo
   const [photoBusy, setPhotoBusy] = useState(false);
   const [variantBusy, setVariantBusy] = useState(false);
   const lock = useRef(false);
+  const pin = useRef(null);
+  const [pinReady, setPinReady] = useState(false);
+  const needsPin = !!review && archivesVariants(original, draft);
   const body = useRef(null);
   const positions = useRef({});
   const preparing = photoBusy || variantBusy;
@@ -196,6 +199,7 @@ function EditForm({ original, categories, brands, focusVariantId, onSaved, onClo
       if (!changes.length) return setError('Todavía no hay cambios para guardar.');
       setError('');
       positions.current[tab] = body.current.scrollTop;
+      setPinReady(false);
       setReview(changes);
     } catch (err) {
       setError(inventoryEditError(err));
@@ -203,12 +207,17 @@ function EditForm({ original, categories, brands, focusVariantId, onSaved, onClo
   }
 
   async function confirm() {
-    if (!review || preparing || lock.current) return;
+    if (!review || preparing || lock.current || (needsPin && !pinReady)) return;
+    const code = pin.current?.value;
+    if (needsPin) {
+      pin.current.value = '';
+      setPinReady(false);
+    }
     lock.current = true;
     setError('');
     setSaving(true);
     try {
-      onSaved(await saveInventoryItem(original, draft));
+      onSaved(await saveInventoryItem(original, draft, code));
     } catch (err) {
       setError(inventoryEditError(err));
       lock.current = false;
@@ -247,13 +256,18 @@ function EditForm({ original, categories, brands, focusVariantId, onSaved, onClo
       {review && <Review draft={draft} original={original} changes={review}/>}
     </div>
     <div className="shrink-0 border-t border-slate-200 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+      {needsPin && <label className={label + ' mb-2'}>Contraseña para archivar variantes
+        <input ref={pin} className={input + ' tracking-widest'} type="password" inputMode="numeric" autoComplete="off"
+          pattern="[0-9]{4}" maxLength={4} placeholder="4 dígitos" readOnly={saving}
+          onChange={e => { setPinReady(/^[0-9]{4}$/.test(e.target.value)); setError(''); }}/>
+      </label>}
       {error && <p className="mb-2 text-sm text-red-800 break-words" role="alert">{error}</p>}
       <div className="flex flex-wrap items-center justify-between gap-1">
         {review ? <>
           <button type="button" className={secondary} disabled={saving} onClick={() => { setError(''); setReview(null); }}>
             <ArrowLeft size={16}/>Editar
           </button>
-          <button key="confirm" type="button" className={primary} disabled={saving} onClick={confirm}>
+          <button key="confirm" type="button" className={primary} disabled={saving || (needsPin && !pinReady)} onClick={confirm}>
             <Check size={16}/>{saving ? 'Guardando…' : 'Confirmar cambios'}
           </button>
         </> : <>
