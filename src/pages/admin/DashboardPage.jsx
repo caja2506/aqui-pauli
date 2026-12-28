@@ -1,3 +1,4 @@
+import { isArchivedOrder } from '../../utils/orderArchive';
 import { Link } from 'react-router-dom';
 import { costaRicaDate, salesForMonth, summarizeSales } from '../../utils/sales';
 import { Package, ClipboardList, Users, DollarSign, TrendingUp, ShoppingCart } from 'lucide-react';
@@ -7,7 +8,7 @@ import { formatCRC } from '../../utils/formatters';
 export default function DashboardPage() {
   const { data: products } = useCollection('products');
   const { data: allOrders, loading, error } = useCollection('orders');
-  const orders = allOrders.filter(order => order.archivedAsTest !== true);
+  const orders = allOrders.filter(order => !isArchivedOrder(order));
   const month = costaRicaDate().slice(0, 7);
   const sales = useCollection('admin_sales', {
     whereConditions: [['date', '>=', month + '-01'], ['date', '<=', month + '-31']],

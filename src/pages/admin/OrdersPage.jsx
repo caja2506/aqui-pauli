@@ -7,6 +7,7 @@ import { Search, ClipboardList, ChevronDown, MapPin, Package, Phone, Image, Chec
 import { useCollection } from '../../hooks/useCollection';
 import { updateOrderStatus } from '../../services/orderService';
 import { formatCRC, formatDateTime } from '../../utils/formatters';
+import { isArchivedOrder } from '../../utils/orderArchive';
 import { ORDER_STATUS_LABELS, ORDER_STATUS, PAYMENT_METHOD_LABELS } from '../../utils/constants';
 import StatusBadge from '../../components/ui/StatusBadge';
 import EmptyState from '../../components/ui/EmptyState';
@@ -73,9 +74,10 @@ function orderError(error, fallback) {
 
 export default function OrdersPage() {
   const { data: allOrders, loading, error: loadError, retry } = useCollection('orders', { orderByField: 'createdAt', orderDirection: 'desc' });
-  const orders = allOrders.filter(order => order.archivedAsTest !== true);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const showArchive = statusFilter === 'archived';
+  const orders = allOrders.filter(order => isArchivedOrder(order) === showArchive);
   const [expandedOrder, setExpandedOrder] = useState(null);
   const [loadedItems, setLoadedItems] = useState({});
   const [proofModal, setProofModal] = useState(null);
@@ -106,7 +108,7 @@ export default function OrdersPage() {
   const filteredOrders = orders.filter(o => {
     const s = search.toLowerCase();
     const matchesSearch = !s || (o.orderNumber || '').toLowerCase().includes(s) || (o.customerName || '').toLowerCase().includes(s) || (o.customerEmail || '').toLowerCase().includes(s);
-    const matchesStatus = !statusFilter || o.status === statusFilter;
+    const matchesStatus = showArchive || !statusFilter || o.status === statusFilter;
     return matchesSearch && matchesStatus;
   });
 
@@ -136,7 +138,7 @@ export default function OrdersPage() {
 
   const handleStatusChange = async (orderId, newStatus) => {
     const order = orders.find(item => item.id === orderId);
-    if (!order || cashActionInFlight.current || statusActionInFlight.current || newStatus === order.status) return;
+    if (showArchive || !order || cashActionInFlight.current || statusActionInFlight.current || newStatus === order.status) return;
     if (hasTilopay(order) && !tilopayStatusOptions(order).includes(newStatus)) return;
     if (order.paymentMethod === 'contra_entrega') {
       if (!cashStatusOptions(order).includes(newStatus)) return;
@@ -197,9 +199,9 @@ export default function OrdersPage() {
 
   const handleDeleteOrder = (orderId, orderNumber) => {
     const order = orders.find(item => item.id === orderId);
-    if (!order || hasTilopay(order) || order.paymentMethod === 'contra_entrega' || order.cashOnDelivery) return;
+    if (showArchive || !order || hasTilopay(order) || order.paymentMethod === 'contra_entrega' || order.cashOnDelivery) return;
     setConfirmDelete({
-      isOpen: true,
+      isOpen: true, orderId,
       title: 'Eliminar Pedido',
       message: `¿Eliminar pedido ${orderNumber}? Esta acción no se puede deshacer.`,
       onConfirm: async () => {
@@ -267,14 +269,14 @@ export default function OrdersPage() {
     <div className="space-y-6 animate-in fade-in duration-300">
       {/* Confirm Delete Modal */}
       <ConfirmDialog
-        isOpen={confirmDelete.isOpen}
+        isOpen={!showArchive && confirmDelete.isOpen && orders.some(o => o.id === confirmDelete.orderId)}
         title={confirmDelete.title}
         message={confirmDelete.message}
         onConfirm={confirmDelete.onConfirm}
         onClose={() => setConfirmDelete({ isOpen: false, title: '', message: '', onConfirm: null })}
       />
       <ConfirmDialog
-        isOpen={!!cashConfirmation}
+        isOpen={!showArchive && !!cashConfirmation && orders.some(o => o.id === cashConfirmation.order.id)}
         title={cashConfirmation?.action === 'confirm_payment' ? 'Confirmar efectivo recibido' : 'Cancelar pedido contra entrega'}
         message={cashConfirmation ? (cashConfirmation.action === 'confirm_payment'
           ? `¿Confirmás que ya recibiste ${formatCRC(getOrderTotal(cashConfirmation.order))} en efectivo por el pedido ${cashConfirmation.order.orderNumber}? El pago se registrará como cobrado.`
@@ -297,7 +299,7 @@ export default function OrdersPage() {
       )}
 
       {/* Edit Order Modal */}
-      {editingOrder && (
+      {!showArchive && editingOrder && orders.some(order => order.id === editingOrder) && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={() => setEditingOrder(null)}>
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md" onClick={e => e.stopPropagation()}>
             <div className="p-4 border-b flex items-center justify-between">
@@ -335,7 +337,11 @@ export default function OrdersPage() {
 
       <div className="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm">
         <h2 className="font-black text-2xl text-slate-800 tracking-tight">Pedidos</h2>
-        <p className="text-sm text-slate-400 mt-1">{orders.length} {orders.length === 1 ? 'pedido' : 'pedidos'} en total</p>
+        <p className="text-sm text-slate-500 mt-1">
+          {orders.length} {showArchive
+            ? (orders.length === 1 ? 'pedido archivado' : 'pedidos archivados') + ' · Solo lectura'
+            : (orders.length === 1 ? 'pedido' : 'pedidos') + ' en total'}
+        </p>
       </div>
 
       <div className="flex flex-wrap gap-3">
@@ -343,11 +349,12 @@ export default function OrdersPage() {
           <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
           <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar por # orden, cliente..." className="w-full pl-12 pr-4 py-3 border border-slate-200 rounded-2xl text-sm outline-none focus:ring-2 focus:ring-indigo-500 bg-white shadow-sm" />
         </div>
-        <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)} className="px-4 py-3 border border-slate-200 rounded-2xl text-sm outline-none focus:ring-2 focus:ring-indigo-500 bg-white">
+        <select aria-label="Filtrar pedidos" value={statusFilter} onChange={e => setStatusFilter(e.target.value)} className="px-4 py-3 border border-slate-200 rounded-2xl text-sm outline-none focus:ring-2 focus:ring-indigo-500 bg-white">
           <option value="">Todos los estados</option>
           {Object.entries(ORDER_STATUS_LABELS).map(([k, v]) => (
             <option key={k} value={k}>{v}</option>
           ))}
+          <option value="archived">Archivados</option>
         </select>
       </div>
 
@@ -362,7 +369,7 @@ export default function OrdersPage() {
             const ocr = order.ocrData || {};
             const gmail = order.gmailVerification || {};
             const isCashOnDelivery = order.paymentMethod === 'contra_entrega';
-            const canConfirmCash = isCashOnDelivery && order.paymentStatus === 'pendiente' && order.status !== 'cancelado';
+            const canConfirmCash = !showArchive && isCashOnDelivery && order.paymentStatus === 'pendiente' && order.status !== 'cancelado';
             const cashBusy = cashAction.pending && cashAction.orderId === order.id;
             const statusBusy = statusAction.pending && statusAction.orderId === order.id;
             const isTilopay = hasTilopay(order);
@@ -385,7 +392,7 @@ export default function OrdersPage() {
                   {order.paymentStatus === 'verificado' && <span className="text-[9px] font-bold bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded-full">✅ Verificado</span>}
                   {order.paymentStatus === 'verificando' && <span className="text-[9px] font-bold bg-amber-100 text-amber-700 px-2 py-0.5 rounded-full">⏳ Verificando</span>}
                   {order.paymentStatus === 'parcial' && <span className="text-[9px] font-bold bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full">Apartado recibido · saldo pendiente</span>}
-                  {order.paymentStatus === 'revision_humana' && !isCashOnDelivery && !isTilopay && (
+                  {!showArchive && order.paymentStatus === 'revision_humana' && !isCashOnDelivery && !isTilopay && (
                     <span className="text-[9px] font-bold bg-orange-100 text-orange-700 px-2 py-0.5 rounded-full flex items-center gap-1">
                       👁️ SINPE - Revisión
                       <button onClick={e => { e.stopPropagation(); handlePaymentAction(order.id, 'approve'); }} className="ml-1 bg-emerald-500 text-white px-1.5 py-0.5 rounded-full hover:bg-emerald-600 text-[8px]" title="Aprobar pago">✓</button>
@@ -397,17 +404,24 @@ export default function OrdersPage() {
                   {isCashOnDelivery && order.paymentStatus === 'pagado' && <span className="text-[9px] font-bold bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded-full">💵 Efectivo recibido</span>}
                   <StatusBadge status={order.status} />
                   <span className="text-sm font-black text-slate-900 min-w-[90px] text-right">{formatCRC(total)}</span>
-                  <select aria-label={`Estado del pedido ${order.orderNumber}`} value={order.status} disabled={cashAction.pending || statusAction.pending || visibleStatusFlow.length < 2} onChange={e => { e.stopPropagation(); return handleStatusChange(order.id, e.target.value); }} onClick={e => e.stopPropagation()} className="text-xs px-3 py-2 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500 font-bold disabled:opacity-50">
-                    {visibleStatusFlow.map(s => (<option key={s} value={s}>{ORDER_STATUS_LABELS[s]}</option>))}
-                  </select>
-                  <button onClick={e => { e.stopPropagation(); handleEditOrder(order); }} className="p-2 hover:bg-blue-50 rounded-xl transition-colors" title={isTilopay ? 'Editar notas del pedido' : 'Editar pedido'}>
-                    <Edit3 className="w-4 h-4 text-blue-500" />
-                  </button>
-                  {!isCashOnDelivery && !order.cashOnDelivery && !isTilopay && <button onClick={e => { e.stopPropagation(); e.preventDefault(); handleDeleteOrder(order.id, order.orderNumber); }} className="p-2 hover:bg-red-50 rounded-xl transition-colors" title="Eliminar pedido">
-                    <Trash2 className="w-4 h-4 text-red-400" />
-                  </button>}
+                  {!showArchive && <>
+                    <select aria-label={`Estado del pedido ${order.orderNumber}`} value={order.status} disabled={cashAction.pending || statusAction.pending || visibleStatusFlow.length < 2} onChange={e => { e.stopPropagation(); return handleStatusChange(order.id, e.target.value); }} onClick={e => e.stopPropagation()} className="text-xs px-3 py-2 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500 font-bold disabled:opacity-50">
+                      {visibleStatusFlow.map(s => (<option key={s} value={s}>{ORDER_STATUS_LABELS[s]}</option>))}
+                    </select>
+                    <button onClick={e => { e.stopPropagation(); handleEditOrder(order); }} className="p-2 hover:bg-blue-50 rounded-xl transition-colors" title={isTilopay ? 'Editar notas del pedido' : 'Editar pedido'}>
+                      <Edit3 className="w-4 h-4 text-blue-500" />
+                    </button>
+                    {!isCashOnDelivery && !order.cashOnDelivery && !isTilopay && <button onClick={e => { e.stopPropagation(); e.preventDefault(); handleDeleteOrder(order.id, order.orderNumber); }} className="p-2 hover:bg-red-50 rounded-xl transition-colors" title="Eliminar pedido">
+                      <Trash2 className="w-4 h-4 text-red-400" />
+                    </button>}
+                  </>}
                 </div>
 
+                {showArchive && order.archivedPendingReview === true && (
+                  <p className="mx-5 mb-4 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                    La reserva sigue protegida mientras Tilopay verifica el pago.
+                  </p>
+                )}
                 {cashBusy && <p role="status" className="px-5 pb-4 text-sm font-bold text-blue-700">{cashAction.action === 'confirm_payment' ? 'Registrando efectivo recibido…' : 'Cancelando pedido y liberando reserva…'}</p>}
                 {cashAction.orderId === order.id && cashAction.error && <p role="alert" className="px-5 pb-4 text-sm font-bold text-red-700">{cashAction.error}</p>}
                 {statusBusy && <p role="status" className="px-5 pb-4 text-sm font-bold text-blue-700">Actualizando estado del pedido…</p>}
@@ -441,6 +455,8 @@ export default function OrdersPage() {
                               </div>
                             ))}
                           </div>
+                        ) : loadedItems[order.id] ? (
+                          <p className="text-sm text-slate-500">Sin productos registrados.</p>
                         ) : (
                           <div className="text-xs text-slate-400 bg-white p-3 rounded-xl border flex items-center gap-2">
                             <div className="animate-spin w-3 h-3 border-2 border-slate-300 border-t-indigo-500 rounded-full" />Cargando...
@@ -471,7 +487,7 @@ export default function OrdersPage() {
                                   <CheckCircle className="w-3 h-3" /> {cashBusy ? 'Registrando…' : 'Confirmar efectivo recibido'}
                                 </button>
                               )}
-                              {order.paymentStatus === 'verificando' && !isCashOnDelivery && !isTilopay && order.paymentMethod !== 'paypal' && !order.paypal && (
+                              {!showArchive && order.paymentStatus === 'verificando' && !isCashOnDelivery && !isTilopay && order.paymentMethod !== 'paypal' && !order.paypal && (
                                 <div className="flex gap-2">
                                   <button onClick={() => handleApprovePayment(order.id)} className="flex items-center gap-1 text-[10px] font-bold bg-green-600 text-white px-3 py-1.5 rounded-lg hover:bg-green-700 transition-colors">
                                     <CheckCircle className="w-3 h-3" /> Aprobar
@@ -489,7 +505,7 @@ export default function OrdersPage() {
                               )}
                             </div>
 
-                            {isTilopay ? (
+                            {showArchive && (isTilopay || isCashOnDelivery) ? null : isTilopay ? (
                               <p className="p-4 border-b border-slate-100 text-sm text-blue-900 bg-blue-50">
                                 Tilopay verifica el pago automáticamente. Para avanzar con el envío, el pago y el inventario deben estar confirmados.
                               </p>
@@ -584,7 +600,8 @@ export default function OrdersPage() {
           })}
         </div>
       ) : (
-        <EmptyState icon={ClipboardList} title="Sin pedidos" message="Los pedidos aparecerán aquí cuando los clientes compren" />
+        <EmptyState icon={ClipboardList} title={showArchive ? 'Sin pedidos archivados' : 'Sin pedidos'}
+          message={search || statusFilter ? 'Probá con otra búsqueda o cambiá el filtro.' : 'Los pedidos aparecerán aquí cuando los clientes compren'} />
       )}
     </div>
   );
