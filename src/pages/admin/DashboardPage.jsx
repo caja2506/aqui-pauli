@@ -1,4 +1,6 @@
-import { isArchivedOrder } from '../../utils/orderArchive';
+import { needsAttention, orderList } from '../../utils/manualOrders';
+import { saleChannels } from '../../utils/saleOptions';
+import { ORDER_STATUS_LABELS } from '../../utils/constants';
 import { Link } from 'react-router-dom';
 import { costaRicaDate, salesForMonth, summarizeSales } from '../../utils/sales';
 import { Package, ClipboardList, Users, DollarSign, TrendingUp, ShoppingCart } from 'lucide-react';
@@ -7,25 +9,25 @@ import { formatCRC } from '../../utils/formatters';
 
 export default function DashboardPage() {
   const { data: products } = useCollection('products');
-  const { data: allOrders, loading, error } = useCollection('orders');
-  const orders = allOrders.filter(order => !isArchivedOrder(order));
+  const web = useCollection('orders');
+  const manual = useCollection('admin_sales');
+  const loading = web.loading || manual.loading;
+  const error = web.error || manual.error;
+  const orders = orderList(web.data, manual.data);
   const month = costaRicaDate().slice(0, 7);
-  const sales = useCollection('admin_sales', {
-    whereConditions: [['date', '>=', month + '-01'], ['date', '<=', month + '-31']],
-  });
   const { data: brands } = useCollection('brands');
   const { data: categories } = useCollection('categories');
 
   const activeProducts = products.filter(p => p.active && !p.deleted);
-  const totalRevenue = loading || error || sales.loading || sales.error ? '—'
-    : formatCRC(summarizeSales(salesForMonth({ orders, sales: sales.data, month })).total);
-  const pendingOrders = orders.filter(o => ['pendiente_pago', 'revision_manual', 'por_preparar', 'preparando'].includes(o.status));
+  const totalRevenue = loading || error ? '—'
+    : formatCRC(summarizeSales(salesForMonth({ orders: web.data, sales: manual.data, month })).total);
+  const pendingOrders = orders.filter(needsAttention);
 
   const stats = [
     { icon: Package, label: 'Productos Activos', value: activeProducts.length, color: 'indigo' },
-    { icon: ClipboardList, label: 'Pedidos Pendientes', value: pendingOrders.length, color: 'amber' },
+    { icon: ClipboardList, label: 'Pedidos Pendientes', value: loading || error ? '—' : pendingOrders.length, color: 'amber' },
     { icon: DollarSign, label: 'Ventas del mes sin envío', value: totalRevenue, color: 'green' },
-    { icon: ShoppingCart, label: 'Pedidos web', value: orders.length, color: 'rose' },
+    { icon: ShoppingCart, label: 'Pedidos', value: loading || error ? '—' : orders.length, color: 'rose' },
     { icon: TrendingUp, label: 'Marcas', value: brands.length, color: 'blue' },
     { icon: Users, label: 'Categorías', value: categories.length, color: 'pink' },
   ];
@@ -43,7 +45,7 @@ export default function DashboardPage() {
     <div className="space-y-6 animate-in fade-in duration-300">
       <div className="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm">
         <h2 className="font-black text-2xl text-slate-800 tracking-tight">Dashboard</h2>
-        <Link className="text-sm font-semibold text-rose-700 hover:underline" to="/admin/ventas">Ver ventas y ganancias del mes →</Link>
+        <Link className="text-sm font-semibold text-rose-700 hover:underline" to="/admin/pedidos/resumen">Ver ventas y ganancias del mes →</Link>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -62,35 +64,33 @@ export default function DashboardPage() {
 
       {/* Recent Orders */}
       <div className="bg-white rounded-3xl border border-slate-100 shadow-sm overflow-hidden">
-        <div className="p-6 border-b border-slate-100">
-          <h3 className="font-black text-lg text-slate-800">Pedidos Recientes</h3>
+        <div className="p-4 sm:p-6 flex items-center justify-between gap-2 border-b border-slate-100">
+          <h3 className="font-black text-lg text-slate-800">Pedidos recientes</h3>
+          <Link to="/admin/pedidos" className="font-bold text-sm text-rose-700">Ver todos →</Link>
         </div>
-        {orders.length > 0 ? (
-          <table className="w-full text-left text-sm">
-            <thead className="bg-slate-50 text-[10px] font-black text-slate-400 uppercase tracking-widest">
-              <tr>
-                <th className="p-4"># Orden</th>
-                <th className="p-4">Cliente</th>
-                <th className="p-4">Estado</th>
-                <th className="p-4 text-right">Total</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {orders.slice(0, 5).map(order => (
-                <tr key={order.id} className="hover:bg-slate-50 transition-colors">
-                  <td className="p-4 font-mono font-bold text-rose-600 text-xs">{order.orderNumber}</td>
-                  <td className="p-4 text-slate-700">{order.customerName}</td>
-                  <td className="p-4">
-                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-500">{order.status?.replace(/_/g, ' ')}</span>
-                  </td>
-                  <td className="p-4 text-right font-black text-slate-900">{formatCRC(order.total)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        ) : (
-          <div className="p-8 text-center text-sm text-slate-400">Aún no hay pedidos</div>
-        )}
+        {error ? <p role="alert" className="p-5 text-sm text-red-700">No se pudo verificar la lista de pedidos.
+          <button type="button" className="ml-3 font-bold" onClick={() => { web.retry(); manual.retry(); }}>Reintentar</button></p>
+        : loading ? <p role="status" className="p-5 text-sm">Cargando pedidos…</p>
+        : orders.length > 0 ? (
+          <ul className="divide-y divide-slate-100">
+            {orders.slice(0, 5).map(({ key, record, status, number, channel, manual: external }) => (
+              <li key={key}>
+                <Link to="/admin/pedidos" state={{ orderNumber: number }}
+                  className="flex items-center justify-between gap-3 p-4 sm:px-6 hover:bg-slate-50">
+                  <div className="min-w-0">
+                    <p className="text-xs text-slate-600"><span className="font-mono font-bold text-rose-700">{number}</span> · {saleChannels[channel]}</p>
+                    <p className="text-sm font-semibold truncate">{record.customerName || 'Sin cliente'}</p>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <p className="text-sm font-bold tabular-nums">{formatCRC(record.total)}</p>
+                    <p className="text-xs text-slate-600">{ORDER_STATUS_LABELS[status] || status}</p>
+                    {external && record.status === 'pending' && status !== 'pendiente_pago' && <p className="text-xs text-amber-800">Por cobrar</p>}
+                  </div>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        ) : <div className="p-8 text-center text-sm text-slate-500">Aún no hay pedidos</div>}
       </div>
     </div>
   );

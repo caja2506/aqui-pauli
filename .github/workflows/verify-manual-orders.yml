@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   verify:
-    if: github.repository == 'caja2506/aqui-pauli' && github.event.before == '103a0a80205b10de8e33502218315099ecffea93'
+    if: github.repository == 'caja2506/aqui-pauli' && github.event.before == 'ccf8438f1b93ab26d960b24ffa8b15196d01bd79'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

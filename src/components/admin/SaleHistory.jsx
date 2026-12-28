@@ -92,7 +92,7 @@ function SaleRow({ row, savedCosts, onChange }) {
     </button>
     {open && <div className="bg-slate-50 px-4 sm:px-5 py-4 space-y-3 text-sm">
       <div className="flex flex-wrap justify-between gap-2">
-        <span>{row.label} · {salePayments[row.paymentMethod] || PAYMENT_METHOD_LABELS[row.paymentMethod] || row.paymentMethod || 'Pago registrado'}</span>
+        <span><Link className="text-rose-700 font-semibold hover:underline" to="/admin/pedidos" state={{ orderNumber: row.label }}>{row.label} →</Link> · {salePayments[row.paymentMethod] || PAYMENT_METHOD_LABELS[row.paymentMethod] || row.paymentMethod || 'Pago registrado'}</span>
         {row.contactId && <Link to="/admin/crm" state={{ contactId: row.contactId }} className="text-rose-700 font-semibold inline-flex items-center gap-1">{customer} · CRM <ArrowUpRight size={14}/></Link>}
       </div>
       {row.items.map((item, i) => <div key={i} className="flex gap-3 justify-between border-t border-slate-200 pt-2">

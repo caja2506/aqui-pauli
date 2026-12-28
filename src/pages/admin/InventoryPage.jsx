@@ -302,10 +302,10 @@ function Model({ product, items, view, subcategory, archived, onDelete, onEdit, 
                   className="inline-flex items-center justify-center gap-1 text-rose-700 bg-rose-50 hover:bg-rose-100 text-xs font-bold h-11 px-3 rounded-xl">
                   <PackagePlus size={16}/><span className="max-lg:sr-only">Comprar</span>
                 </Link>}
-              {free > 0 && (variant.supplyType ?? product.supplyType ?? 'stock_propio') === 'stock_propio' && <Link to="/admin/ventas" state={{ newSale: true, productId: product.id, variantId: variant.id }}
-                aria-label={'Vender ' + product.name + ' ' + label}
+              {free > 0 && (variant.supplyType ?? product.supplyType ?? 'stock_propio') === 'stock_propio' && <Link to="/admin/pedidos/nuevo" state={{ productId: product.id, variantId: variant.id }}
+                aria-label={'Crear pedido de ' + product.name + ' ' + label}
                 className="inline-flex items-center justify-center bg-rose-600 text-white hover:bg-rose-700 text-xs font-bold rounded-xl h-11 px-2 sm:px-3">
-                Vender
+                Pedido
               </Link>}
               <button title="Ajustar existencias" aria-label={'Ajustar ' + product.name + ' ' + label} onClick={() => onAdjust(row)}
                 className="inline-flex items-center gap-1.5 rounded-xl text-rose-700 bg-rose-50 hover:bg-rose-100 h-11 px-3 text-xs font-bold">

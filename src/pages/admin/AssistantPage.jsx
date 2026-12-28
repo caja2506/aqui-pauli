@@ -19,7 +19,7 @@ const examples = [
   [Plus, 'Nueva prenda', 'Creá sin publicar el top Aurora color vino talla S, con 3 unidades a ₡12.000.'],
 ];
 const titles = { sale: 'venta', purchase: 'compra', adjust: 'ajuste', draft: 'borrador' };
-const links = { sale: 'ventas', purchase: 'compras', adjust: 'inventario', draft: 'inventario',
+const links = { sale: 'pedidos', purchase: 'compras', adjust: 'inventario', draft: 'inventario',
   sales: 'ventas', purchases: 'compras', inventory: 'inventario' };
 const money = new Intl.NumberFormat('es-CR', { style: 'currency', currency: 'CRC', minimumFractionDigits: 0, maximumFractionDigits: 2 }).format;
 const panel = 'rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0';
@@ -203,7 +203,7 @@ function Chat() {
           (m.user ? 'ml-auto bg-rose-600 text-white rounded-br-sm' : m.error ? 'bg-amber-50 text-amber-900' : 'bg-white border border-slate-200 rounded-bl-sm')}>
           {m.text}
           {m.error && <div className="flex gap-4 flex-wrap mt-1">
-            {['compras','ventas','inventario','consultas'].map(s => <Link key={s} className={link + ' capitalize'} to={'/admin/' + s}>{s}</Link>)}
+            {['compras','pedidos','inventario','consultas'].map(s => <Link key={s} className={link + ' capitalize'} to={'/admin/' + s}>{s}</Link>)}
           </div>}
         </div>)}
       {sending && <p role="status" className="text-sm text-slate-500">Interpretando el mensaje…</p>}

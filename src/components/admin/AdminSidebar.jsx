@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
-  LayoutDashboard, Tag, FolderTree, Package, ClipboardList, Boxes, ReceiptText, PackagePlus,
+  LayoutDashboard, Tag, FolderTree, Package, ClipboardList, Boxes, PackagePlus,
   Users, LogOut, Shield, ShoppingBag, ArrowLeft, Menu, X, Truck, Gift,
   MessageCircle, ChartColumn, Calculator, PanelLeftClose, PanelLeftOpen,
 } from 'lucide-react';
@@ -12,14 +12,13 @@ const NAV_ITEMS = [
   { to: '/admin', icon: LayoutDashboard, label: 'Dashboard', short: 'Inicio', exact: true },
   { to: '/admin/inventario', icon: Boxes, label: 'Inventario' },
   { to: '/admin/compras', icon: PackagePlus, label: 'Compras' },
-  { to: '/admin/ventas', icon: ReceiptText, label: 'Ventas' },
+  { to: '/admin/pedidos', icon: ClipboardList, label: 'Pedidos' },
   { to: '/admin/asistente', icon: MessageCircle, label: 'Asistente' },
   { to: '/admin/consultas', icon: ChartColumn, label: 'Consultas' },
   { to: '/admin/marcas', icon: Tag, label: 'Marcas' },
   { to: '/admin/categorias', icon: FolderTree, label: 'Categorías' },
   { to: '/admin/productos', icon: Package, label: 'Productos' },
   { to: '/admin/precios', icon: Calculator, label: 'Precios' },
-  { to: '/admin/pedidos', icon: ClipboardList, label: 'Pedidos' },
   { to: '/admin/crm', icon: Users, label: 'CRM' },
   { to: '/admin/envios', icon: Truck, label: 'Envíos' },
   { to: '/admin/sorteo', icon: Gift, label: 'Sorteo' },
@@ -132,8 +131,8 @@ function AdminNavigation({ user, signOut }) {
         {menuButton}
         <span className="min-w-0 flex-1 truncate text-sm font-bold">{current?.label || 'Admin'}</span>
         {current?.to === '/admin/inventario' ? (
-          <Link to="/admin/ventas" className="flex min-h-11 items-center gap-1.5 rounded-xl px-2 text-xs font-bold text-rose-700 hover:bg-rose-50 md:hidden">
-            <ReceiptText size={17} /> Ventas
+          <Link to="/admin/pedidos" className="flex min-h-11 items-center gap-1.5 rounded-xl px-2 text-xs font-bold text-rose-700 hover:bg-rose-50 md:hidden">
+            <ClipboardList size={17} /> Pedidos
           </Link>
         ) : (
           <Link to="/admin/inventario" className="flex min-h-11 items-center gap-1.5 rounded-xl px-2 text-xs font-bold text-rose-700 hover:bg-rose-50 md:hidden">

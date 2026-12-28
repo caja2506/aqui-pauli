@@ -146,6 +146,8 @@ test('ventas ya registradas se consultan como pedidos sin alterar fecha, cliente
   assert.equal(manual.record, sale);
   assert.equal(manual.status, 'pagado');
   assert.equal(manual.day, sale.date);
+  assert.equal(needsAttention(manual), false);
+  assert.equal(needsAttention(orderList([], [{ ...sale, orderStatus: 'pagado' }])[0]), true);
   assert.equal(manual.number, 'V-001');
   assert.equal(manual.record.contactId, 'crm1');
   assert.deepEqual(original, sale);

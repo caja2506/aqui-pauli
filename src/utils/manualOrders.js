@@ -17,7 +17,7 @@ function entry(record, manual) {
   return {
     key: (manual ? 'manual_' : 'web_') + record.id,
     manual, record, day: day || '', time: created?.toMillis?.() ?? (Date.parse(created) || 0),
-    number: manual ? manualNumber(record) : record.orderNumber,
+    number: manual ? manualNumber(record) : record.orderNumber || 'WEB-' + record.id.slice(-6).toUpperCase(),
     status: manual ? manualStatus(record) : record.status,
     channel: manual ? record.channel : 'web',
   };
@@ -34,7 +34,8 @@ export function orderList(web, manual, archived = false) {
 }
 
 export function needsAttention(row) {
-  return (row.manual && row.record.status === 'pending')
+  // Sin etapa explícita no se infiere que una venta anterior esté por preparar.
+  return (row.manual && (row.record.status === 'pending' || row.record.orderStatus === 'pagado' && row.record.status === 'completed'))
     || ['pendiente_pago', 'revision_manual', 'por_preparar', 'preparando'].includes(row.status);
 }
 
