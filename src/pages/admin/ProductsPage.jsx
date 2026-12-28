@@ -4,13 +4,13 @@ import { Link, useLocation } from 'react-router-dom';
 import { matchesCategory } from '../../utils/storeCategories';
 import { Plus, Edit3, Trash2, Package, Search, Eye, EyeOff, X, ChevronDown, Tag, RefreshCw, Boxes } from 'lucide-react';
 import { useCollection } from '../../hooks/useCollection';
-import { createProduct, updateProduct, deleteProduct, toggleProductActive, createVariant, updateVariant, deleteVariant, createBrand, updateBrand, deleteBrand, createCategory, updateCategory, deleteCategory } from '../../services/productService';
+import { createProduct, updateProduct, toggleProductActive, createVariant, updateVariant, createBrand, updateBrand, deleteBrand, createCategory, updateCategory, deleteCategory } from '../../services/productService';
 import { collection, getDocs } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { formatCRC } from '../../utils/formatters';
 import { COMMERCIAL_STATUS_LABELS } from '../../utils/constants';
 import { getFunctions, httpsCallable } from 'firebase/functions';
-import ConfirmDialog from '../../components/ui/ConfirmDialog';
+import DeleteProductDialog from '../../components/admin/DeleteProductDialog';
 import StatusBadge from '../../components/ui/StatusBadge';
 import EmptyState from '../../components/ui/EmptyState';
 import ProductPhotoField from '../../components/admin/ProductPhotoField';
@@ -61,7 +61,8 @@ export default function ProductsPage() {
   const [expandedProduct, setExpandedProduct] = useState(null);
   const [productVariants, setProductVariants] = useState({});
 
-  const [confirmDelete, setConfirmDelete] = useState({ isOpen: false, title: '', message: '', onConfirm: null });
+  const [confirmDelete, setConfirmDelete] = useState(null);
+  const [removed, setRemoved] = useState('');
 
   // Manager modals
   const [showBrandManager, setShowBrandManager] = useState(false);
@@ -372,6 +373,10 @@ export default function ProductsPage() {
         </Link>
       </div>
 
+      {removed && <div role="status" className="sticky top-0 z-10 flex gap-2 items-center justify-between rounded-xl bg-emerald-50 px-3 py-2 text-sm text-emerald-900">
+        <span className="min-w-0 break-words">{removed}</span>
+        <button aria-label="Cerrar aviso" className="p-2" onClick={() => setRemoved('')}><X size={16}/></button>
+      </div>}
       {selectedId && (
         <button className="text-sm font-semibold text-rose-700" onClick={() => setSelectedId('')}>Ver todos los productos</button>
       )}
@@ -427,12 +432,8 @@ export default function ProductsPage() {
                       <Edit3 className="w-4 h-4" />
                     </button>
                     <button
-                      onClick={() => setConfirmDelete({
-                        isOpen: true,
-                        title: 'Eliminar Producto',
-                        message: `¿Eliminar "${product.name}"? Esta acción no se puede deshacer.`,
-                        onConfirm: () => deleteProduct(product.id),
-                      })}
+                      aria-label={'Eliminar producto ' + product.name} title="Eliminar producto"
+                      onClick={() => setConfirmDelete({ productId: product.id })}
                       className="p-2 text-red-500 bg-red-50 rounded-lg hover:bg-red-100"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -467,7 +468,9 @@ export default function ProductsPage() {
                             </div>
                             <div className="flex gap-1 shrink-0 ml-auto">
                               <button aria-label={'Editar variante ' + v.name} onClick={() => openEditVariant(product.id, v)} className="p-1.5 text-amber-500 bg-amber-50 rounded-lg hover:bg-amber-100"><Edit3 className="w-3.5 h-3.5" /></button>
-                              <button onClick={() => { setConfirmDelete({ isOpen: true, title: 'Eliminar Variante', message: `¿Eliminar "${v.name}"?`, onConfirm: async () => { await deleteVariant(product.id, v.id); await loadVariants(product.id); } }); }} className="p-1.5 text-red-500 bg-red-50 rounded-lg hover:bg-red-100"><Trash2 className="w-3.5 h-3.5" /></button>
+                              <button aria-label={'Eliminar variante ' + (v.name || v.sku || 'Única')} title="Eliminar variante"
+                                onClick={() => setConfirmDelete({ productId: product.id, variantId: v.id })}
+                                className="p-1.5 text-red-500 bg-red-50 rounded-lg hover:bg-red-100"><Trash2 className="w-3.5 h-3.5" /></button>
                             </div>
                           </div>
                         ))}
@@ -622,7 +625,19 @@ export default function ProductsPage() {
         </div>
       )}
 
-      <ConfirmDialog {...confirmDelete} onClose={() => setConfirmDelete({ isOpen: false, onConfirm: null })} />
+      {confirmDelete && <DeleteProductDialog {...confirmDelete} onClose={() => setConfirmDelete(null)}
+        onDeleted={({ productId, name, variantId }) => {
+          setConfirmDelete(null);
+          setPublicationError('');
+          if (variantId) {
+            setProductVariants(prev => ({ ...prev, [productId]: (prev[productId] || []).filter(v => v.id !== variantId) }));
+            setRemoved('Variante «' + name + '» archivada. Podés restaurarla desde Inventario.');
+          } else {
+            if (selectedId === productId) setSelectedId('');
+            if (expandedProduct === productId) setExpandedProduct(null);
+            setRemoved('Producto «' + name + '» eliminado. Podés restaurarlo desde Inventario → Eliminados.');
+          }
+        }}/>}
 
       {/* Gestionar Marcas */}
       {showBrandManager && (

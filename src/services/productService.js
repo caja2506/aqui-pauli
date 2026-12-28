@@ -53,17 +53,6 @@ export async function updateProduct(productId, data, originalImages) {
 }
 
 /**
- * Borrado lógico de un producto
- */
-export async function deleteProduct(productId) {
-  await updateDoc(doc(db, PRODUCTS_COL, productId), {
-    deleted: true,
-    active: false,
-    updatedAt: new Date().toISOString(),
-  });
-}
-
-/**
  * Activa/desactiva un producto
  */
 export async function toggleProductActive(productId, active) {
@@ -119,13 +108,6 @@ function updatePhotoFields(ref, updates, key, expected) {
     }
     tx.update(ref, updates);
   });
-}
-
-/**
- * Elimina una variante
- */
-export async function deleteVariant(productId, variantId) {
-  await deleteDoc(doc(db, PRODUCTS_COL, productId, 'variants', variantId));
 }
 
 // --- Marcas y Categorías ---
