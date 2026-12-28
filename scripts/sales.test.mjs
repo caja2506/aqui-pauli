@@ -126,3 +126,10 @@ test('el registro más reciente del día aparece primero aunque su código sea p
     { ...sale, id: 'z', createdAt: '2026-12-09T22:15:00Z' }];
   assert.deepEqual(filter({ sales }).map(r => r.id), ['z', 'a']);
 });
+
+test('las pruebas archivadas no aportan ventas, unidades ni ganancia, aunque se marcaran como cobradas', () => {
+  const history = filter({ sales: [{ ...sale, archivedAsTest: true }], orders: [{ ...order, archivedAsTest: true }] });
+  assert.deepEqual(history, []);
+  assert.equal(summarizeSales(history).total, 0);
+  assert.equal(filter({ sales: [sale], orders: [order] }).length, 2);
+});

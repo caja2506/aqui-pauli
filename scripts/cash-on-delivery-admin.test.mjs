@@ -41,7 +41,7 @@ const childText = node => {
   return React.isValidElement(node) ? childText(node.props.children) : '';
 };
 
-function fixture({ relative = ADMIN, orders = [baseOrder], callable = async () => ({ data: { success: true } }), updateStatus = async () => {} } = {}) {
+function fixture({ relative = ADMIN, collectionState = {}, orders = [baseOrder], callable = async () => ({ data: { success: true } }), updateStatus = async () => {} } = {}) {
   const calls = { callable: [], status: [], firestoreWrites: [] };
   const slots = [];
   let hookIndex = 0;
@@ -51,7 +51,7 @@ function fixture({ relative = ADMIN, orders = [baseOrder], callable = async () =
   const forbidden = name => () => { throw new Error(`External operation forbidden: ${name}`); };
   const modules = new Map([
     [abs('src/firebase.js'), { db: {}, functions: {} }],
-    [abs('src/hooks/useCollection.js'), { useCollection: () => ({ data: orders, loading: false }) }],
+    [abs('src/hooks/useCollection.js'), { useCollection: () => ({ data: orders, loading: false, ...collectionState }) }],
     [abs('src/contexts/AuthContext.js'), { useAuth: () => ({ user: { uid: 'customer' }, loading: false }) }],
     [abs('src/services/orderService.js'), { updateOrderStatus: async (...args) => { calls.status.push(args); return updateStatus(...args); } }],
   ]);
@@ -289,4 +289,51 @@ test('admin conserva opciones y aprobación manual de los otros métodos', async
   page.selector().onChange({ stopPropagation() {}, target: { value: 'enviado' } });
   assert.deepEqual(page.calls.status, [['cod-test', 'enviado']]);
   assert.deepEqual(page.calls.callable, []);
+});
+
+test('las pruebas archivadas salen de Pedidos y del conteo sin ocultar registros nuevos', () => {
+  const old = { ...baseOrder, id: 'old', orderNumber: 'PRUEBA-ANTERIOR', archivedAsTest: true };
+  const page = fixture({ orders: [old, baseOrder] });
+  assert.match(text(page.html), /1 pedido en total/);
+  assert.match(text(page.html), /AP-COD-TEST/);
+  assert.doesNotMatch(page.html, /PRUEBA-ANTERIOR/);
+  assert.match(text(fixture({ orders: [old] }).html), /0 pedidos en total/);
+});
+
+test('un intento Tilopay de prueba no ofrece envío, aprobación, edición de cliente ni eliminación', async () => {
+  const page = fixture({ orders: [{ ...baseOrder, paymentMethod: 'tilopay', status: 'por_preparar',
+    paymentStatus: 'verificando', tilopay: { mode: 'test' } }] });
+  assert.ok(page.selector().disabled);
+  await page.selector().onChange({ stopPropagation() {}, target: { value: 'enviado' } });
+  assert.deepEqual(page.calls.status, []);
+  await page.expand();
+  assert.doesNotMatch(page.html, /title="Eliminar pedido"|title="Editar pedido"/);
+  assert.match(page.html, /Editar notas del pedido/);
+  assert.ok(!page.button('Aprobar'));
+});
+
+test('un Tilopay conciliado y aplicado permite envío y entrega en orden, y explica una denegación', async () => {
+  const approved = { ...baseOrder, paymentMethod: 'tilopay', paymentStatus: 'pagado',
+    paymentTransactionId: 't', reconciliationResult: 'tilopay_consult',
+    tilopay: { status: 'approved', paidAttemptKey: 'a', attemptsById: {
+      a: { mode: 'live', status: 'approved', financialEvidence: 'captured', schemaVersion: 2, idTilopay: 't' },
+    } }, fulfillment: { version: 1, state: 'applied', paidAttemptKey: 'a', paymentTransactionId: 't' } };
+  for (const [status, next] of [['por_preparar', 'enviado'], ['enviado', 'entregado']]) {
+    const page = fixture({ orders: [{ ...approved, status }], updateStatus: async () => {
+      throw Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' });
+    } });
+    assert.deepEqual(React.Children.toArray(page.selector().children).map(o => o.props.value), [status, next]);
+    await page.selector().onChange({ stopPropagation() {}, target: { value: next } });
+    page.render();
+    assert.match(page.html, /No se permite este cambio/);
+    assert.doesNotMatch(page.html, /insufficient permissions/);
+  }
+});
+
+test('un error de lectura o una carga pendiente no simulan una lista en cero', () => {
+  for (const collectionState of [{ loading: true }, { error: new Error('permission-denied') }]) {
+    const page = fixture({ orders: [], collectionState });
+    assert.doesNotMatch(page.html, /0 pedidos en total|Sin pedidos/);
+    assert.match(page.html, collectionState.loading ? /Cargando pedidos/ : /Volver a intentar/);
+  }
 });
