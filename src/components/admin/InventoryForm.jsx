@@ -2,13 +2,15 @@ import { useEffect, useRef, useState } from 'react';
 import { Plus, Trash2, X } from 'lucide-react';
 import { isLegging } from '../../utils/inventory';
 import { sportswearTypes, sportswearType } from '../../utils/sportswear';
-import { createLeggingDraft, adjustStock, saveInventoryView, setProductSubcategory } from '../../services/inventoryService';
+import { createLeggingDraft, adjustStock, saveInventoryView, saveMainPhoto, setProductSubcategory } from '../../services/inventoryService';
+import ProductPhotoField from './ProductPhotoField';
 
 const field = 'mt-1 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-2 sm:px-3 h-11 text-base sm:text-sm font-medium outline-none focus:ring-2 focus:ring-rose-500';
 const label = 'block text-sm font-semibold text-slate-700';
 
-function Form({ title, submitText, onClose, onSubmit, children }) {
+function Form({ title, submitText, submitDisabled = false, onClose, onSubmit, children }) {
   const dialog = useRef(null);
+  const saving = useRef(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -19,13 +21,15 @@ function Form({ title, submitText, onClose, onSubmit, children }) {
 
   async function save(event) {
     event.preventDefault();
-    if (busy) return;
+    if (saving.current || submitDisabled) return;
+    saving.current = true;
     setBusy(true);
     setError('');
     try {
       await onSubmit();
     } catch (e) {
       setError(e.code ? 'No se pudo guardar. Revisá la conexión y volvé a intentarlo.' : e.message);
+      saving.current = false;
       setBusy(false);
     }
   }
@@ -44,7 +48,7 @@ function Form({ title, submitText, onClose, onSubmit, children }) {
           {error && <p className="mb-2 text-sm text-red-700" role="alert">{error}</p>}
           <div className="flex items-center justify-end gap-2">
             <button type="button" disabled={busy} onClick={onClose} className="rounded-xl px-3 py-3 text-sm font-semibold text-slate-600 hover:bg-slate-50">Cancelar</button>
-            <button disabled={busy} className="rounded-xl bg-rose-600 px-4 py-3 text-sm text-white font-bold hover:bg-rose-700 disabled:opacity-60">{busy ? 'Guardando…' : submitText}</button>
+            <button disabled={busy || submitDisabled} className="rounded-xl bg-rose-600 px-4 py-3 text-sm text-white font-bold hover:bg-rose-700 disabled:opacity-60">{busy ? 'Guardando…' : submitText}</button>
           </div>
         </div>
       </form>
@@ -125,7 +129,8 @@ export function InventoryFilters({ bind, brands }) {
 export function LeggingForm({ categories, brands, initialSubcategory, onSaved, onClose }) {
   const [name, setName] = useState('');
   const [price, setPrice] = useState('');
-  const [image, setImage] = useState('');
+  const [image, setImage] = useState(null);
+  const [preparing, setPreparing] = useState(false);
   const [brand, setBrand] = useState('');
   const [subcategory, setSubcategory] = useState(initialSubcategory || 'leggings');
   const leggingCategory = categories.find(c => isLegging(c.name))?.id || '';
@@ -139,7 +144,7 @@ export function LeggingForm({ categories, brands, initialSubcategory, onSaved, o
   }
 
   return (
-    <Form title="Nueva prenda" submitText="Guardar borrador" onClose={onClose} onSubmit={async () => {
+    <Form title="Nueva prenda" submitText="Guardar borrador" submitDisabled={preparing} onClose={onClose} onSubmit={async () => {
       await createLeggingDraft({ name, price, image, brand, category, subcategory, variants });
       onSaved(name.trim(), subcategory);
     }}>
@@ -151,6 +156,7 @@ export function LeggingForm({ categories, brands, initialSubcategory, onSaved, o
       <label className={label}>Nombre del modelo
         <input className={field} required maxLength={150} value={name} onChange={e => setName(e.target.value)} placeholder="Ej. Power Fit" />
       </label>
+      <ProductPhotoField label="Foto de la prenda (opcional)" value={image} onChange={setImage} onBusyChange={setPreparing}/>
       <div>
         <div className="text-sm font-semibold text-slate-700 mb-1">Tallas y cantidades</div>
         {variants.map((v, i) => (
@@ -181,10 +187,31 @@ export function LeggingForm({ categories, brands, initialSubcategory, onSaved, o
             <option value="">Elegir después</option>{categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
         </label>
-        <label className={label}>Enlace de foto
-          <input className={field} type="url" placeholder="Opcional" value={image} onChange={e => setImage(e.target.value)}/>
-        </label>
       </div>
+    </Form>
+  );
+}
+
+export function MainPhotoForm({ product, onSaved, onClose }) {
+  const current = product.images?.[0] || '';
+  const [image, setImage] = useState(current || null);
+  const [preparing, setPreparing] = useState(false);
+  const value = typeof image === 'string' ? image.trim() : image;
+  const removing = current && !value;
+  return (
+    <Form title="Foto principal" submitText={removing ? 'Confirmar cambio' : 'Guardar foto'}
+      submitDisabled={preparing || (value || '') === current} onClose={onClose} onSubmit={async () => {
+        await saveMainPhoto(product, value || null);
+        onSaved();
+      }}>
+      <p className="font-bold break-words">{product.name}</p>
+      <ProductPhotoField value={image} onChange={setImage} onBusyChange={setPreparing}/>
+      {removing ? <p className="text-sm text-amber-800">
+        Se quitará la foto principal.{product.images?.length > 1 && ' La segunda foto pasará a ser la principal.'}
+      </p> : product.images?.length > 1 && <p className="text-sm text-slate-600">Se conservarán las demás fotos de la galería.</p>}
+      <p className="text-sm text-slate-600">
+        {product.active && !product.unlisted ? 'El cambio también se verá en la tienda.' : 'La prenda seguirá sin publicar.'}
+      </p>
     </Form>
   );
 }

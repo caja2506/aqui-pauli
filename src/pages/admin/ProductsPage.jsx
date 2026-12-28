@@ -1,5 +1,5 @@
 import { isSaleDecant } from '../../../functions/lib/decantSale.mjs';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { matchesCategory } from '../../utils/storeCategories';
 import { Plus, Edit3, Trash2, Package, Search, Eye, EyeOff, X, ChevronDown, Tag, RefreshCw, Boxes } from 'lucide-react';
@@ -13,6 +13,22 @@ import { getFunctions, httpsCallable } from 'firebase/functions';
 import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import StatusBadge from '../../components/ui/StatusBadge';
 import EmptyState from '../../components/ui/EmptyState';
+import ProductPhotoField from '../../components/admin/ProductPhotoField';
+
+const blankProduct = { name: '', description: '', brandId: '', categoryIds: [], basePrice: '', additionalImages: '' };
+const galleryLinks = value => value.split('\n').map(url => url.trim()).filter(Boolean);
+
+function cleanPhoto(photo, original) {
+  if (typeof photo !== 'string') return photo || '';
+  const url = photo.trim();
+  if (!url || original.includes(url)) return url;
+  try {
+    if (/^https:\/\//i.test(url) && new URL(url).hostname) return url;
+  } catch {
+    // Mostrar el mismo mensaje cuando no se puede interpretar la dirección.
+  }
+  throw new Error('Revisá los enlaces de foto. Usá una dirección HTTPS por línea.');
+}
 
 export default function ProductsPage() {
   const { data: products } = useCollection('products');
@@ -28,13 +44,18 @@ export default function ProductsPage() {
   // Product modal
   const [isProductModal, setIsProductModal] = useState(false);
   const [editingProduct, setEditingProduct] = useState(null);
-  const [productForm, setProductForm] = useState({ name: '', description: '', brandId: '', categoryIds: [], basePrice: '', images: '' });
+  const [productForm, setProductForm] = useState(blankProduct);
 
   // Variant modal
   const [isVariantModal, setIsVariantModal] = useState(false);
   const [variantParentId, setVariantParentId] = useState(null);
   const [editingVariant, setEditingVariant] = useState(null);
-  const [variantForm, setVariantForm] = useState({ name: '', sku: '', price: '', stock: '', imageUrl: '', commercialStatus: 'disponible', supplyType: 'stock_propio' });
+  const [variantForm, setVariantForm] = useState({ name: '', sku: '', price: '', stock: '', commercialStatus: 'disponible', supplyType: 'stock_propio' });
+  const [photo, setPhoto] = useState(null);
+  const [preparing, setPreparing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  const submitting = useRef(false);
 
   // Expanded product for variants
   const [expandedProduct, setExpandedProduct] = useState(null);
@@ -149,45 +170,81 @@ export default function ProductsPage() {
     }
   }
 
+  function resetPhoto(value) {
+    setPhoto(value || null);
+    setSaveError('');
+  }
+
+  function closeEditor() {
+    setIsProductModal(false);
+    setIsVariantModal(false);
+    setPublicationError('');
+    resetPhoto(null);
+  }
+
+  async function saveItem(event, persist) {
+    event.preventDefault();
+    if (preparing || submitting.current) return false;
+    submitting.current = true;
+    setSaving(true);
+    setSaveError('');
+    try {
+      await persist();
+      closeEditor();
+      return true;
+    } catch (error) {
+      setSaveError(error?.code || !error?.message
+        ? 'No pudimos guardar los cambios. Revisá la conexión y tus permisos antes de reintentar.'
+        : error.message);
+      return false;
+    } finally {
+      submitting.current = false;
+      setSaving(false);
+    }
+  }
+
   // Product CRUD
   const openNewProduct = () => {
     setEditingProduct(null);
-    setProductForm({ name: '', description: '', brandId: '', categoryIds: [], basePrice: '', images: '' });
+    setProductForm(blankProduct);
+    resetPhoto(null);
     setIsProductModal(true);
   };
 
   const openEditProduct = (product) => {
     setEditingProduct(product);
+    resetPhoto(product.images?.[0]);
     setProductForm({
       name: product.name,
       description: product.description || '',
       brandId: product.brandRef?.id || '',
       categoryIds: (product.categoryRefs || []).map(r => r.id),
       basePrice: product.basePrice || '',
-      images: (product.images || []).join('\n'),
+      additionalImages: (product.images || []).slice(1).join('\n'),
     });
     setIsProductModal(true);
   };
 
-  const handleSaveProduct = async (e) => {
-    e.preventDefault();
+  const handleSaveProduct = (e) => saveItem(e, async () => {
+    const original = editingProduct?.images || [];
+    const images = [photo, ...galleryLinks(productForm.additionalImages)]
+      .map(image => cleanPhoto(image, original)).filter(Boolean);
     const data = {
       name: productForm.name.trim(),
       description: productForm.description.trim(),
       brandId: productForm.brandId || null,
       categoryIds: productForm.categoryIds,
       basePrice: Number(productForm.basePrice) || 0,
-      images: productForm.images.split('\n').map(u => u.trim()).filter(Boolean),
+      images,
     };
     if (editingProduct) {
-      await updateProduct(editingProduct.id, data);
+      if (images.length === original.length && images.every((image, i) => image === original[i])) delete data.images;
+      await updateProduct(editingProduct.id, data, original);
     } else {
       await createProduct(data);
       setSelectedId('');
     }
-    setPublicationError('');
-    setIsProductModal(false);
-  };
+  });
 
   // SKU generator
   const generateSku = (productName, variantName) => {
@@ -204,19 +261,20 @@ export default function ProductsPage() {
     const autoSku = generateSku(parentProduct?.name, '');
     setVariantParentId(productId);
     setEditingVariant(null);
-    setVariantForm({ name: '', sku: autoSku, price: parentProduct?.inventoryGroup === 'licras' ? '' : parentProduct?.basePrice || '', stock: '', imageUrl: '', commercialStatus: 'disponible', supplyType: 'stock_propio' });
+    setVariantForm({ name: '', sku: autoSku, price: parentProduct?.inventoryGroup === 'licras' ? '' : parentProduct?.basePrice || '', stock: '', commercialStatus: 'disponible', supplyType: 'stock_propio' });
+    resetPhoto(null);
     setIsVariantModal(true);
   };
 
   const openEditVariant = (productId, variant) => {
     setVariantParentId(productId);
     setEditingVariant(variant);
+    resetPhoto(variant.imageUrl);
     setVariantForm({
       name: variant.name || '',
       sku: variant.sku || '',
       price: variant.price || '',
       stock: variant.stock || '',
-      imageUrl: variant.imageUrl || '',
       commercialStatus: variant.commercialStatus || 'disponible',
       supplyType: variant.supplyType || 'stock_propio',
     });
@@ -227,27 +285,44 @@ export default function ProductsPage() {
   const editingDecant = isSaleDecant(variantParent);
   const editingLegging = variantParent?.inventoryGroup === 'licras';
 
-  const handleSaveVariant = async (e) => {
-    e.preventDefault();
+  const saveVariant = async () => {
+    const original = editingVariant?.imageUrl || '';
     const data = {
       name: variantForm.name.trim(),
       sku: variantForm.sku.trim(),
       price: editingLegging && variantForm.price === '' ? null : Number(variantForm.price) || 0,
       stock: Number(variantForm.stock) || 0,
-      imageUrl: variantForm.imageUrl.trim(),
+      imageUrl: cleanPhoto(photo, [original]),
       commercialStatus: variantForm.commercialStatus,
       supplyType: editingDecant ? 'stock_propio' : variantForm.supplyType,
     };
     if (editingVariant) {
       // Una edición de nombre o precio no debe deshacer un ajuste de inventario.
       if (data.stock === (editingVariant.stock ?? 0)) delete data.stock;
-      await updateVariant(variantParentId, editingVariant.id, data);
+      if (data.imageUrl === original) delete data.imageUrl;
+      await updateVariant(variantParentId, editingVariant.id, data, original);
     } else {
       await createVariant(variantParentId, data);
     }
-    setIsVariantModal(false);
-    await loadVariants(variantParentId);
   };
+
+  const handleSaveVariant = async (e) => {
+    if (!await saveItem(e, saveVariant)) return;
+    try {
+      await loadVariants(variantParentId);
+    } catch {
+      setPublicationError('La variante se guardó. Volvé a abrir las variantes para ver los cambios.');
+    }
+  };
+
+  const photoField = label => <ProductPhotoField label={label} value={photo} onChange={resetPhoto}
+    disabled={saving} onBusyChange={setPreparing}/>;
+  const saveButton = label => <>
+    {saveError && <p role="alert" className="text-sm text-red-700">{saveError}</p>}
+    <button type="submit" disabled={preparing || saving} className="w-full p-4 bg-rose-600 text-white rounded-2xl font-black shadow-lg hover:bg-rose-700 active:scale-95 transition-all disabled:opacity-60">
+      {preparing ? 'Preparando foto…' : saving ? 'Guardando…' : label}
+    </button>
+  </>;
 
   return (
     <div className="space-y-4">
@@ -391,7 +466,7 @@ export default function ProductsPage() {
                               </div>
                             </div>
                             <div className="flex gap-1 shrink-0 ml-auto">
-                              <button onClick={() => openEditVariant(product.id, v)} className="p-1.5 text-amber-500 bg-amber-50 rounded-lg hover:bg-amber-100"><Edit3 className="w-3.5 h-3.5" /></button>
+                              <button aria-label={'Editar variante ' + v.name} onClick={() => openEditVariant(product.id, v)} className="p-1.5 text-amber-500 bg-amber-50 rounded-lg hover:bg-amber-100"><Edit3 className="w-3.5 h-3.5" /></button>
                               <button onClick={() => { setConfirmDelete({ isOpen: true, title: 'Eliminar Variante', message: `¿Eliminar "${v.name}"?`, onConfirm: async () => { await deleteVariant(product.id, v.id); await loadVariants(product.id); } }); }} className="p-1.5 text-red-500 bg-red-50 rounded-lg hover:bg-red-100"><Trash2 className="w-3.5 h-3.5" /></button>
                             </div>
                           </div>
@@ -413,17 +488,30 @@ export default function ProductsPage() {
       {/* Product Modal */}
       {isProductModal && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[250] flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-lg p-6 animate-in zoom-in duration-200 max-h-[90vh] overflow-y-auto">
+          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-lg p-4 sm:p-6 animate-in zoom-in duration-200 max-h-[92dvh] overflow-y-auto overscroll-contain">
             <div className="flex justify-between items-center mb-6 border-b pb-4">
               <h2 className="font-black text-xl tracking-tighter">{editingProduct ? 'Editar' : 'Nuevo'} Producto</h2>
-              <button onClick={() => { setIsProductModal(false); setPublicationError(''); }} className="p-2 text-slate-400 hover:bg-slate-100 rounded-full"><X className="w-4 h-4" /></button>
+              <button aria-label="Cerrar producto" disabled={preparing || saving} onClick={closeEditor} className="p-3 text-slate-500 hover:bg-slate-100 rounded-full disabled:opacity-50"><X className="size-5" /></button>
             </div>
-            <form onSubmit={handleSaveProduct} className="space-y-4">
+            <form onSubmit={handleSaveProduct} aria-busy={saving}>
+            <fieldset disabled={saving} className="min-w-0 space-y-4">
               {publicationError && <p role="alert" className="text-sm text-amber-800">{publicationError}</p>}
               <div>
                 <label className="text-xs font-bold text-slate-400 uppercase mb-1 block">Nombre *</label>
                 <input value={productForm.name} onChange={e => setProductForm({ ...productForm, name: e.target.value })} className="w-full p-4 border border-slate-200 rounded-2xl bg-slate-50 outline-none focus:ring-2 focus:ring-rose-500 font-bold" required />
               </div>
+              {photoField('Foto principal')}
+              <details className="text-sm text-slate-700">
+                <summary className="font-semibold cursor-pointer py-2">
+                  Fotos adicionales{productForm.additionalImages.trim() && ' (' + galleryLinks(productForm.additionalImages).length + ')'}
+                </summary>
+                <label className="block">Un enlace HTTPS por línea
+                  <textarea value={productForm.additionalImages} onChange={e => setProductForm({ ...productForm, additionalImages: e.target.value })}
+                    placeholder="https://ejemplo.com/foto.jpg" rows={3} spellCheck={false}
+                    className="mt-1 w-full p-3 border border-slate-200 rounded-xl bg-slate-50 outline-none focus:ring-2 focus:ring-rose-500 text-base sm:text-sm" />
+                </label>
+              </details>
+              {!photo && productForm.additionalImages.trim() && <p className="text-sm text-slate-600">La primera foto adicional quedará como principal.</p>}
               <div>
                 <label className="text-xs font-bold text-slate-400 uppercase mb-1 block">Descripción</label>
                 <textarea value={productForm.description} onChange={e => setProductForm({ ...productForm, description: e.target.value })} className="w-full p-4 border border-slate-200 rounded-2xl bg-slate-50 outline-none focus:ring-2 focus:ring-rose-500" rows={3} />
@@ -468,13 +556,8 @@ export default function ProductsPage() {
                   ))}
                 </div>
               </div>
-              <div>
-                <label className="text-xs font-bold text-slate-400 uppercase mb-1 block">URLs de Imágenes (una por línea)</label>
-                <textarea value={productForm.images} onChange={e => setProductForm({ ...productForm, images: e.target.value })} placeholder="https://ejemplo.com/imagen1.jpg" className="w-full p-4 border border-slate-200 rounded-2xl bg-slate-50 outline-none focus:ring-2 focus:ring-rose-500 font-mono text-xs" rows={3} />
-              </div>
-              <button type="submit" className="w-full p-4 bg-rose-600 text-white rounded-2xl font-black shadow-lg hover:bg-rose-700 active:scale-95 transition-all">
-                {editingProduct ? 'Actualizar' : 'Crear Producto'}
-              </button>
+              {saveButton(editingProduct ? 'Actualizar' : 'Crear Producto')}
+            </fieldset>
             </form>
           </div>
         </div>
@@ -483,12 +566,13 @@ export default function ProductsPage() {
       {/* Variant Modal */}
       {isVariantModal && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[250] flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-md p-6 animate-in zoom-in duration-200 max-h-[90dvh] overflow-y-auto">
+          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-md p-4 sm:p-6 animate-in zoom-in duration-200 max-h-[92dvh] overflow-y-auto overscroll-contain">
             <div className="flex justify-between items-center mb-6 border-b pb-4">
               <h2 className="font-black text-xl tracking-tighter">{editingVariant ? 'Editar' : 'Nueva'} Variante</h2>
-              <button onClick={() => setIsVariantModal(false)} className="p-2 text-slate-400 hover:bg-slate-100 rounded-full"><X className="w-4 h-4" /></button>
+              <button aria-label="Cerrar variante" disabled={preparing || saving} onClick={closeEditor} className="p-3 text-slate-500 hover:bg-slate-100 rounded-full disabled:opacity-50"><X className="size-5" /></button>
             </div>
-            <form onSubmit={handleSaveVariant} className="space-y-4">
+            <form onSubmit={handleSaveVariant} aria-busy={saving}>
+            <fieldset disabled={saving} className="min-w-0 space-y-4">
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="text-xs font-bold text-slate-400 uppercase mb-1 block">Nombre</label>
@@ -530,13 +614,9 @@ export default function ProductsPage() {
                   </select>
                 </div>
               </div>
-              <div>
-                <label className="text-xs font-bold text-slate-400 uppercase mb-1 block">URL Imagen</label>
-                <input value={variantForm.imageUrl} onChange={e => setVariantForm({ ...variantForm, imageUrl: e.target.value })} placeholder="https://..." className="w-full p-3 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-rose-500" />
-              </div>
-              <button type="submit" className="w-full p-4 bg-rose-600 text-white rounded-2xl font-black shadow-lg hover:bg-rose-700 active:scale-95 transition-all">
-                {editingVariant ? 'Actualizar' : 'Crear Variante'}
-              </button>
+              {photoField('Foto de la variante')}
+              {saveButton(editingVariant ? 'Actualizar' : 'Crear Variante')}
+            </fieldset>
             </form>
           </div>
         </div>

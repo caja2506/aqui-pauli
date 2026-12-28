@@ -1,5 +1,6 @@
-import { collection, doc, setDoc, updateDoc, deleteDoc, getDocs, writeBatch, onSnapshot } from 'firebase/firestore';
+import { collection, doc, setDoc, runTransaction, updateDoc, deleteDoc, getDocs, writeBatch, onSnapshot } from 'firebase/firestore';
 import { db } from '../firebase';
+import { galleryUrls, photoUrl } from './productPhotoService';
 import { slugify } from '../utils/formatters';
 
 const PRODUCTS_COL = 'products';
@@ -15,7 +16,7 @@ export async function createProduct(data) {
     description: data.description || '',
     brandRef: data.brandId ? doc(db, 'brands', data.brandId) : null,
     categoryRefs: (data.categoryIds || []).map(id => doc(db, 'categories', id)),
-    images: data.images || [],
+    images: await galleryUrls(data.images || []),
     basePrice: Number(data.basePrice) || 0,
     active: true,
     deleted: false,
@@ -29,7 +30,7 @@ export async function createProduct(data) {
 /**
  * Actualiza un producto existente
  */
-export async function updateProduct(productId, data) {
+export async function updateProduct(productId, data, originalImages) {
   const ref = doc(db, PRODUCTS_COL, productId);
   const updates = {
     ...data,
@@ -43,6 +44,10 @@ export async function updateProduct(productId, data) {
   if (data.categoryIds !== undefined) {
     updates.categoryRefs = data.categoryIds.map(id => doc(db, 'categories', id));
     delete updates.categoryIds;
+  }
+  if (data.images !== undefined) {
+    updates.images = await galleryUrls(data.images);
+    if (originalImages !== undefined) return updatePhotoFields(ref, updates, 'images', originalImages);
   }
   await updateDoc(ref, updates);
 }
@@ -81,7 +86,7 @@ export async function createVariant(productId, data) {
     price: data.price === null ? null : Number(data.price) || 0,
     stock: Number(data.stock) || 0,
     reservedStock: 0,
-    imageUrl: data.imageUrl || '',
+    imageUrl: await photoUrl(data.imageUrl),
     commercialStatus: data.commercialStatus || 'disponible',
     supplyType: data.supplyType || 'stock_propio',
     attributes: data.attributes || {},
@@ -95,9 +100,25 @@ export async function createVariant(productId, data) {
 /**
  * Actualiza una variante
  */
-export async function updateVariant(productId, variantId, data) {
+export async function updateVariant(productId, variantId, data, originalUrl) {
   const ref = doc(db, PRODUCTS_COL, productId, 'variants', variantId);
+  if (data.imageUrl !== undefined) {
+    const updates = { ...data, imageUrl: await photoUrl(data.imageUrl) };
+    if (originalUrl !== undefined) return updatePhotoFields(ref, updates, 'imageUrl', originalUrl);
+    return updateDoc(ref, updates);
+  }
   await updateDoc(ref, data);
+}
+
+function updatePhotoFields(ref, updates, key, expected) {
+  return runTransaction(db, async tx => {
+    const current = (await tx.get(ref)).data();
+    const value = current?.[key] || (key === 'images' ? [] : '');
+    if (!current || current.deleted || JSON.stringify(value) !== JSON.stringify(expected)) {
+      throw new Error('La foto cambió. Volvé a abrir la ficha antes de guardar.');
+    }
+    tx.update(ref, updates);
+  });
 }
 
 /**

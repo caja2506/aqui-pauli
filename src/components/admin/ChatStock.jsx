@@ -4,6 +4,7 @@ import { buildLeggingDraft, validateAdjustment } from '../../utils/inventory';
 import { sportswearTypes } from '../../utils/sportswear';
 import { formatCRC } from '../../utils/formatters';
 import { adjustStock, chatDraftRefs, saveChatDraft } from '../../services/inventoryService';
+import ProductPhotoField, { PhotoPreview } from './ProductPhotoField';
 
 const field = 'block w-full mt-1 min-w-0 rounded-xl border border-slate-200 bg-white h-11 px-3 text-base text-slate-900 focus:ring-2 focus:ring-rose-500';
 const label = 'text-sm font-semibold min-w-0 text-slate-700';
@@ -21,6 +22,8 @@ export default function ChatStock({ plan, onCancel, onSaved, onBusyChange }) {
     quantity: plan.items?.[0]?.quantity ?? '',
   }));
   const [review, setReview] = useState(null);
+  const [image, setImage] = useState(null);
+  const [preparing, setPreparing] = useState(false);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const busy = useRef(false);
@@ -33,12 +36,13 @@ export default function ChatStock({ plan, onCancel, onSaved, onBusyChange }) {
 
   function prepare(e) {
     e.preventDefault();
+    if (preparing || busy.current) return;
     setError('');
     try {
       if (isDraft) {
-        const data = { name: fields.name, image: '', price: fields.price, subcategory: fields.subcategory,
+        const data = { name: fields.name, image, price: fields.price, subcategory: fields.subcategory,
           variants: [{ color: fields.color, size: fields.size, stock: fields.stock }] };
-        const { product, variants } = buildLeggingDraft(data);
+        const { product, variants } = buildLeggingDraft({ ...data, image: typeof image === 'string' ? image : '' });
         setReview({ data, product, variant: variants[0] });
       } else {
         if (!['set', 'add', 'remove'].includes(fields.adjustment) || !Number.isInteger(Number(fields.quantity))
@@ -82,6 +86,9 @@ export default function ChatStock({ plan, onCancel, onSaved, onBusyChange }) {
         <label className={label}>Existencias<input className={field} type="number" min="0" max="9999" step="1" required inputMode="numeric" {...bind('stock')}/></label>
         <label className={label}>Precio (₡)<input className={field} type="number" min="1000" step="1" max="1000000000" placeholder="Opcional" inputMode="numeric" {...bind('price')}/></label>
         <p className="col-span-2 text-slate-600">Si vas a registrar estas unidades como compra, poné 0 para evitar contarlas dos veces.</p>
+        <div className="col-span-2 min-w-0">
+          <ProductPhotoField label="Foto de la prenda (opcional)" value={image} onChange={setImage} onBusyChange={setPreparing}/>
+        </div>
       </> : <>
         <label className={label}>Operación
           <select className={field} required {...bind('adjustment')}><option value="">Elegí</option>
@@ -94,12 +101,13 @@ export default function ChatStock({ plan, onCancel, onSaved, onBusyChange }) {
       </>}
       <div className="col-span-2 flex justify-end gap-2">
         <button className={button} type="button" onClick={onCancel}>Cancelar</button>
-        <button className={primary}>Revisar {kind}</button>
+        <button className={primary} disabled={preparing}>Revisar {kind}</button>
       </div>
     </form>}
     {review && <>
       <div className="rounded-xl bg-slate-50 p-3 space-y-2">
         {isDraft ? <>
+          {review.data.image && <PhotoPreview value={review.data.image} alt={'Foto de ' + review.product.name} className="max-w-full h-32 rounded-xl object-contain"/>}
           <p className="font-bold break-words">{review.product.name} · {review.variant.name}</p>
           <p>{sportswearTypes.find(t => t.id === fields.subcategory)?.label} · {review.variant.stock} unidades · {fields.price === '' ? 'Sin precio' : formatCRC(review.product.basePrice)}</p>
           <p>Se creará como borrador. La prenda seguirá oculta en la tienda.</p>
