@@ -6,6 +6,9 @@ const { createMemoryFirestore } = require("./helpers/memoryFirestore");
 const { manageInventoryItem } = require("../lib/inventoryEdit");
 const { costId } = require("../lib/purchaseMath.mjs");
 
+// Código de prueba independiente del configurado para la tienda.
+const testPin = "0182";
+const expected = { salt: "test", hash: require("node:crypto").scryptSync(testPin, "test", 32) };
 const productId = "licra";
 const model = "products/" + productId;
 const options = model + "/variants/";
@@ -39,7 +42,7 @@ function setup(extra = {}) {
   memory.db.collection = path => ["brands", "categories"].includes(path)
     ? { doc: id => ({ id, path: path + "/" + id }) } : collection(path);
   const run = (data, uid = "admin", provider = "password") => manageInventoryItem({
-    db: memory.db, request: { auth: uid && { uid, token: { firebase: { sign_in_provider: provider } } }, data },
+    db: memory.db, expected, request: { auth: uid && { uid, token: { firebase: { sign_in_provider: provider } } }, data },
   });
   const read = () => run(query);
   const save = draft => run({ action: "save", ...draft });
@@ -264,7 +267,8 @@ test("archivar una variante vacía es reversible y conserva el identificador y e
   const h = setup({ [cost("red")]: { productId, variantId: "red", averageCostCRC: 5340 } });
   const draft = await h.read();
   Object.assign(item(draft, "red"), { archived: true, active: false });
-  await h.save(draft);
+  await assert.rejects(h.save(draft), invalid);
+  await h.save({ ...draft, pin: testPin });
   assert.equal(h.get(red).deleted, true);
   assert.equal(h.get(red).active, false);
   const restore = await h.read();
@@ -291,7 +295,8 @@ test("una venta anulada tras archivar devuelve la última unidad a la misma vari
   const draft = await h.read();
   assert.equal(item(draft, "red").stock, 0);
   Object.assign(item(draft, "red"), { archived: true, active: false });
-  await h.save(draft);
+  await assert.rejects(h.save(draft), invalid);
+  await h.save({ ...draft, pin: testPin });
   await sale({ action: "void" });
   const returned = await h.read();
   assert.equal(item(returned, "red").stock, 1);
@@ -376,4 +381,85 @@ test("la próxima recepción usa el costo corregido, y anularla recupera esa cor
   assert.equal(item(await h.read(), "blue").cost, 8000);
   assert.equal(h.get(blue).stock, 5);
   assert.equal(h.get(blue).reservedStock, 2);
+});
+
+test("eliminar exige administración, versión y PIN válido sin aceptar credenciales en el cuerpo de la solicitud", async () => {
+  const h = setup();
+  await h.set(blue, { ...h.get(blue), reservedStock: 0 });
+  const before = structuredClone(h.store);
+  const { version } = await h.read();
+  for (const action of [{ action: "deleteProduct" }, { action: "deleteVariant", variantId: "red" }]) {
+    const request = { ...action, productId, version, pin: testPin };
+    await assert.rejects(h.run(request, null), { code: "unauthenticated" });
+    await assert.rejects(h.run(request, "client"), { code: "permission-denied" });
+    await assert.rejects(h.run({ ...request, version: "" }), revisionError);
+    for (const pin of [undefined, "", false, 182, "182", " 0182", "01820", "1111"]) {
+      await assert.rejects(h.run({ ...request, pin, expected: { salt: "fake" } }), invalid);
+    }
+    await assert.rejects(h.run({ ...request, variantId: action.variantId ? "" : "red" }), invalid);
+  }
+  assert.deepEqual(h.store, before);
+});
+
+test("retirar un modelo conserva existencias, fotos, costos e historial y permite restaurarlo sin publicar", async () => {
+  const h = setup();
+  await h.set(blue, { ...h.get(blue), reservedStock: 0 });
+  await h.set(model, { ...h.get(model), active: true });
+  const before = structuredClone(h.store);
+  const { version } = await h.read();
+  const remove = { action: "deleteProduct", productId, version, pin: testPin };
+  const receipt = await h.run(remove);
+  assert.deepEqual(receipt, { productId, name: before[model].name });
+  const retired = h.get(model);
+  assert.equal(retired.deleted, true);
+  assert.equal(retired.active, false);
+  assert.ok(retired.inventoryDeletedAt);
+  assert.deepEqual(retired.images, before[model].images);
+  assert.deepEqual(h.store, { ...before, [model]: retired });
+  assert.ok(!Object.hasOwn(retired, "pin"));
+  await assert.rejects(h.run(remove), { code: "not-found" });
+  await assert.rejects(h.read(), { code: "not-found" });
+  const restore = { action: "restoreProduct", productId, deletedAt: retired.inventoryDeletedAt };
+  await assert.rejects(h.run(restore, "client"), { code: "permission-denied" });
+  await assert.rejects(h.run({ ...restore, deletedAt: "otra" }), revisionError);
+  await h.run(restore);
+  assert.equal((await h.read()).product.visibility, "hidden");
+  assert.equal(h.get(model).deleted, false);
+  assert.deepEqual(h.store, { ...before, [model]: h.get(model) });
+  await assert.rejects(h.run(restore), revisionError);
+});
+
+test("reservas incluso en una talla archivada, stock inválido y cambios concurrentes impiden eliminar el modelo", async () => {
+  const h = setup();
+  const remove = async () => h.run({ action: "deleteProduct", productId, version: (await h.read()).version, pin: testPin });
+  await assert.rejects(remove(), revisionError);
+  await h.set(blue, { ...h.get(blue), deleted: true, active: false });
+  await assert.rejects(remove(), revisionError);
+  await h.set(blue, { ...h.get(blue), stock: -1, reservedStock: 0 });
+  await assert.rejects(remove(), revisionError);
+  await h.set(blue, { ...h.get(blue), stock: 5 });
+  const { version } = await h.read();
+  h.db.beforeCommit = async ({ attempt }) => {
+    if (!attempt) await h.set(red, { ...h.get(red), stock: 2 });
+  };
+  await assert.rejects(h.run({ action: "deleteProduct", productId, version, pin: testPin }), revisionError);
+  assert.equal(h.get(red).stock, 2);
+  assert.ok(!h.get(model).deleted);
+});
+
+test("la baja de una variante preserva el modelo y evita retirar existencias o la última talla activa publicada", async () => {
+  const h = setup();
+  const remove = async variantId => h.run({ action: "deleteVariant", productId, variantId,
+    version: (await h.read()).version, pin: testPin });
+  await assert.rejects(remove("blue"), revisionError);
+  await assert.rejects(remove("missing"), revisionError);
+  await h.set(blue, { ...h.get(blue), reservedStock: 0, active: false });
+  await assert.rejects(remove("blue"), revisionError);
+  await h.set(model, { ...h.get(model), active: true });
+  await assert.rejects(remove("red"), revisionError);
+  await h.set(blue, { ...h.get(blue), reservedStock: 1, active: true });
+  const before = structuredClone(h.store);
+  await remove("red");
+  assert.deepEqual(h.store, { ...before, [red]: { ...before[red], active: false, deleted: true } });
+  await assert.rejects(remove("red"), revisionError);
 });

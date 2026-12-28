@@ -149,6 +149,8 @@ test('la edición de inventario solo publica su función cuando los cambios est�
   const files = ['functions/inventoryEdit.js', 'functions/lib/inventoryEdit.js', 'functions/lib/inventoryFields.mjs',
     'functions/test/inventoryEdit.test.js', 'functions/index.js', 'scripts/firebase-deploy-targets.mjs'];
   assert.equal(firebaseDeployTargets(files, before, next), 'functions:default:manageInventoryItem');
+  assert.equal(firebaseDeployTargets(['functions/lib/inventoryEdit.js', 'functions/test/inventoryEdit.test.js', 'firestore.rules',
+    'functions/test/firestore-payments.emulator.test.js']), 'firestore:rules,functions:default:manageInventoryItem');
   assert.equal(firebaseDeployTargets(['functions/lib/inventoryFields.mjs']), 'functions:default:manageInventoryItem');
   assert.ok(firebaseDeployTargets(files, before, next.replace('orders', 'payments')).includes('functions:default:manageAdminSale'));
   assert.ok(firebaseDeployTargets([...files, 'functions/orders.js'], before, next).includes('functions:default:manageInventoryItem'));

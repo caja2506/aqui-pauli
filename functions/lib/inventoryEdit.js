@@ -1,6 +1,6 @@
 "use strict";
 
-const { createHash } = require("node:crypto");
+const { createHash, scryptSync, timingSafeEqual } = require("node:crypto");
 const { HttpsError } = require("firebase-functions/v2/https");
 const { costId } = require("./purchaseMath.mjs");
 const { normalizeInventoryEdit, validInventoryId } = require("./inventoryFields.mjs");
@@ -126,26 +126,83 @@ function writeVariant({ tx, db, parent, records, uid, now, reordered, offset }, 
   }
 }
 
-async function manageInventoryItem({ db, request, clock = () => new Date() }) {
+// El código confirma la intención. El permiso se comprueba en la transacción
+// con el rol de la sesión de administración. No guardar el PIN en documentos.
+const confirmation = {
+  salt: "6ca9efebd2507e209b28ea3fc23f7b37",
+  hash: Buffer.from("740794453284c4d261903b6c6ae4f975db30dc1337c7349c74579cd3f60ecf31", "hex"),
+};
+
+function requireConfirmation(pin, expected) {
+  if (typeof pin !== "string" || !/^[0-9]{4}$/.test(pin) ||
+      !timingSafeEqual(scryptSync(pin, expected.salt, 32), expected.hash)) {
+    invalid("El PIN es incorrecto. Volvé a intentarlo.");
+  }
+}
+
+function restoreProduct(tx, parent, snapshot, data, now) {
+  const product = snapshot.data();
+  if (!product?.deleted || !product.inventoryDeletedAt || product.inventoryDeletedAt !== data.deletedAt) {
+    conflict("Esta eliminación ya no está disponible. Actualizá Inventario.");
+  }
+  tx.update(parent, { deleted: false, active: false, unlisted: false, inventoryDeletedAt: null, updatedAt: now });
+  return { productId: parent.id, name: product.name || "Producto" };
+}
+
+function removeItem(tx, parent, item, data, now) {
+  const single = data.action === "deleteVariant";
+  const variant = single && item.variants.find(row => row.id === data.variantId);
+  if (single && (!variant || variant.archived)) conflict("La variante ya no está disponible.");
+  const affected = single ? [variant] : item.variants;
+  if (affected.some(v => !Number.isSafeInteger(v.stock) || v.stock < 0 ||
+      !Number.isSafeInteger(v.reservedStock) || v.reservedStock < 0)) {
+    conflict("Revisá las cantidades de las variantes antes de eliminar.");
+  }
+  if (affected.some(v => v.reservedStock > 0)) conflict("Hay unidades reservadas. Resolvé los pedidos antes de eliminar.");
+  if (single) {
+    if (variant.stock) conflict("La variante aún tiene existencias. Revisalas en Inventario.");
+    if (item.product.visibility !== "hidden" && variant.active &&
+        !item.variants.some(v => v.id !== variant.id && v.active && !v.archived)) {
+      conflict("Es la última variante activa. Retirá el modelo de la tienda antes de eliminarla.");
+    }
+    tx.update(parent.collection("variants").doc(variant.id), { deleted: true, active: false });
+    return { productId: parent.id, variantId: variant.id, name: variant.name || variant.sku || "Única" };
+  }
+  // Conservar los IDs, variantes y saldos que usan ventas, compras y devoluciones.
+  tx.update(parent, { deleted: true, active: false, unlisted: false, inventoryDeletedAt: now, updatedAt: now });
+  return { productId: parent.id, name: item.product.name };
+}
+
+async function manageInventoryItem({ db, request, clock = () => new Date(), expected = confirmation }) {
   const uid = request.auth?.uid;
   if (!validInventoryId(uid) || request.auth.token?.firebase?.sign_in_provider === "anonymous") {
     throw new HttpsError("unauthenticated", "Iniciá sesión con tu cuenta administradora.");
   }
   const data = request.data || {};
-  if (!validInventoryId(data.productId) || !["get", "save"].includes(data.action)) invalid("Revisá el modelo.");
+  if (!validInventoryId(data.productId) || !["get", "save", "deleteProduct", "deleteVariant", "restoreProduct"].includes(data.action)) {
+    invalid("Revisá el modelo.");
+  }
+  if (data.action === "deleteVariant" ? !validInventoryId(data.variantId) : Object.hasOwn(data, "variantId")) {
+    invalid("Revisá la variante seleccionada.");
+  }
   const parent = db.collection("products").doc(data.productId);
   const now = clock().toISOString();
   return db.runTransaction(async tx => {
     const role = await tx.get(db.collection("users_roles").doc(uid));
     if (role.data()?.role !== "admin") throw new HttpsError("permission-denied", "Solo administración puede editar Inventario.");
+    if (data.action === "restoreProduct") return restoreProduct(tx, parent, await tx.get(parent), data, now);
+    const removing = data.action === "deleteProduct" || data.action === "deleteVariant";
+    if (removing) requireConfirmation(data.pin, expected);
     const { item, stored, records } = await readModel(db, tx, parent);
     if (data.action === "get") return item;
     if (data.version !== item.version) conflict("El modelo, las existencias o los costos cambiaron. Cerrá y volvé a abrir la ficha antes de guardar.");
+    if (removing) return removeItem(tx, parent, item, data, now);
     let next;
     try { next = normalizeInventoryEdit(item, data); }
     catch (e) { invalid(e.message); }
-    const patch = await productChanges(db, tx, stored, item.product, next.product);
     const existing = new Map(item.variants.map(v => [v.id, v]));
+    if (next.variants.some(v => v.archived && !existing.get(v.id)?.archived)) requireConfirmation(data.pin, expected);
+    const patch = await productChanges(db, tx, stored, item.product, next.product);
     const reordered = item.variants.some((v, i) => v.id !== next.variants[i]?.id);
     const lastOrder = Number(records.get(item.variants.at(-1)?.id)?.order) || 0;
     const offset = item.variants.length ? Math.max(0, lastOrder + 1 - item.variants.length) : 0;
