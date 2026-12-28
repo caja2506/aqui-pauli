@@ -181,3 +181,167 @@ test("venta revisada en el chat exige el mismo saldo y reservas incluso si todav
   await h.run(cancel);
   assert.equal(h.get(variant).stock, 5);
 });
+
+const reserve = { ...sale, action: "reserve", date: "2026-11-30", contactId: "c",
+  items: [{ ...line, expectedStock: 5, expectedReserved: 2 }] };
+const collect = { action: "collect", saleId: id, date: sale.date, paymentMethod: "efectivo" };
+const release = { action: "cancel", saleId: id };
+const stage = (expectedOrderStatus, orderStatus) => ({ action: "stage", saleId: id, expectedOrderStatus, orderStatus });
+
+test("reservar vincula el contacto sin facturar y cobrar conserva un único pedido, costo y fecha original", async () => {
+  const h = setup();
+  const original = h.get(customer);
+  const results = await Promise.all([h.run(reserve), h.run(reserve)]);
+  assert.deepEqual(results[0], { saleId: id, status: "pending", total: 34000 });
+  assert.deepEqual(results[1], results[0]);
+  const pending = h.get(path);
+  assert.equal(pending.customerName, "Ana");
+  assert.equal(pending.orderDate, reserve.date);
+  assert.equal(pending.orderStatus, "pendiente_pago");
+  assert.equal(pending.notes, "Entrega en persona");
+  assert.deepEqual(h.get(customer), original);
+  assert.equal(h.get(variant).stock, 5);
+  assert.equal(h.get(variant).reservedStock, 4);
+  assert.equal(Object.keys(h.store).filter(k => k.includes("/interactions/")).length, 0);
+  await assert.rejects(h.run({ ...reserve, action: "create" }), { code: "already-exists" });
+  await assert.rejects(h.run({ ...sale, saleId: "Y".repeat(20) }), { code: "failed-precondition" });
+
+  await h.run(stage("pendiente_pago", "revision_manual"));
+  const paid = await Promise.all([h.run(collect), h.run({ ...collect, total: 8, items: [], contactId: "Falso" })]);
+  assert.deepEqual(paid[0], { saleId: id, status: "completed", total: 34000 });
+  assert.deepEqual(paid[0], paid[1]);
+  assert.deepEqual(await h.run(reserve), paid[0]);
+  const saved = h.get(path);
+  assert.equal(saved.orderDate, reserve.date);
+  assert.equal(saved.date, collect.date);
+  assert.equal(saved.orderStatus, "por_preparar");
+  assert.equal(saved.paymentMethod, "efectivo");
+  assert.deepEqual(saved.items, pending.items);
+  assert.equal(saved.items[0].unitCost, 8000);
+  assert.equal(h.get(variant).stock, 3);
+  assert.equal(h.get(variant).reservedStock, 2);
+  assert.equal(h.get(customer).totalSpent, 34100.25);
+  assert.equal(h.get(customer).lastOrderDate, "2026-12-25T06:00:00.000Z");
+  assert.equal(h.get(customer).totalOrders, 2);
+  assert.equal(Object.keys(h.store).filter(k => k.includes("/interactions/")).length, 1);
+  assert.deepEqual(Object.keys(h.store).filter(k => k.startsWith("admin_sales/") || k.startsWith("orders/")), [path]);
+  await assert.rejects(h.run({ ...collect, paymentMethod: "otro" }), { code: "failed-precondition" });
+  await assert.rejects(h.run(release), { code: "failed-precondition" });
+
+  await Promise.all([h.run(cancel), h.run(cancel)]);
+  assert.equal(h.get(path).orderStatus, "cancelado");
+  assert.equal(h.get(variant).stock, 5);
+  assert.equal(h.get(variant).reservedStock, 2);
+  assert.equal(h.get(customer).totalOrders, 1);
+  assert.equal(h.get(customer).totalSpent, 100.25);
+  assert.equal(h.get(customer).lastOrderDate, original.lastOrderDate);
+  await assert.rejects(h.run(collect), { code: "failed-precondition" });
+});
+
+test("cancelar una reserva con cliente nuevo conserva su ficha e historial sin registrar compras ni duplicados", async () => {
+  const h = setup();
+  const data = { ...reserve, contactId: "", newContact: { displayName: "Luz", phone: "8888-7777", email: "LUZ@example.com" } };
+  await h.run(data);
+  const order = h.get(path);
+  const key = "crm_contacts/" + order.contactId;
+  const contact = h.get(key);
+  assert.equal(order.customerName, "Luz");
+  assert.equal(order.customerPhone, "50688887777");
+  assert.equal(order.customerEmail, "luz@example.com");
+  assert.equal(contact.totalOrders, 0);
+  assert.equal(contact.totalSpent, 0);
+  await assert.rejects(h.run({ ...data, items: [line], saleId: "D".repeat(20), action: "reserve", newContact: {
+    displayName: "Luz", phone: "8888-7777" } }), { code: "failed-precondition" }); // Solo queda una unidad libre.
+  await assert.rejects(h.run({ ...data, items: [{ ...line, quantity: 1 }], saleId: "D".repeat(20) }), { code: "already-exists" });
+  await assert.rejects(h.run(cancel), { code: "failed-precondition" });
+  const result = await Promise.all([h.run(release), h.run(release)]);
+  assert.deepEqual(result[0], { saleId: id, status: "cancelled", total: 34000 });
+  assert.deepEqual(result[1], result[0]);
+  assert.equal(h.get(path).orderStatus, "cancelado");
+  assert.deepEqual(h.get(key), contact);
+  assert.equal(h.get(variant).stock, 5);
+  assert.equal(h.get(variant).reservedStock, 2);
+  await assert.rejects(h.run(collect), { code: "failed-precondition" });
+  await assert.rejects(h.run(stage("cancelado", "enviado")), { code: "failed-precondition" });
+});
+
+test("el estado logístico no cobra ni cancela y respeta la entrega y revisiones concurrentes", async () => {
+  const h = setup();
+  await h.run(reserve);
+  const stock = h.get(variant);
+  const crm = h.get(customer);
+  for (const target of ["pagado", "cancelado", "incorrecto"]) {
+    await assert.rejects(h.run(stage("pendiente_pago", target)), { code: "invalid-argument" });
+  }
+  await h.run(stage("pendiente_pago", "por_preparar"));
+  const edits = await Promise.allSettled([h.run(stage("por_preparar", "preparando")), h.run(stage("por_preparar", "enviado"))]);
+  assert.equal(edits.filter(edit => edit.status === "fulfilled").length, 1);
+  assert.equal(edits.find(edit => edit.status === "rejected").reason.code, "failed-precondition");
+  const sent = stage(h.get(path).orderStatus, "entregado");
+  await h.run(sent);
+  await h.run(sent);
+  assert.equal(h.get(path).status, "pending");
+  assert.deepEqual(h.get(variant), stock);
+  assert.deepEqual(h.get(customer), crm);
+  await h.run(collect);
+  assert.equal(h.get(path).orderStatus, "entregado");
+  await assert.rejects(h.run(stage("entregado", "pendiente_pago")), { code: "invalid-argument" });
+  assert.equal(h.get(path).status, "completed");
+});
+
+test("ventas históricas sin etapa se gestionan como pagadas sin alterar costos, CRM, stock ni referencias", async () => {
+  const h = setup();
+  await h.run(sale);
+  const historic = h.get(path);
+  delete historic.orderStatus;
+  delete historic.orderDate;
+  await h.set(path, historic);
+  await h.set("admin_sale_costs/manual_" + id, { unitCosts: [7777] });
+  const before = structuredClone(h.store);
+  assert.deepEqual(await h.run(sale), { saleId: id, total: 34000, status: "completed" });
+  assert.deepEqual(h.store, before);
+  await h.run(stage("pagado", "enviado"));
+  assert.deepEqual(h.store, { ...before, [path]: { ...historic, orderStatus: "enviado",
+    stageUpdatedBy: "admin", stageUpdatedAt: "2026-12-26T05:59:59.000Z" } });
+});
+
+test("los cobros exigen fecha, medio válido, existencias reservadas y permisos de administración", async () => {
+  const h = setup();
+  await h.run(reserve);
+  const before = structuredClone(h.store);
+  for (const action of [reserve, collect, release, cancel, stage("pendiente_pago", "preparando")]) {
+    await assert.rejects(h.run(action, "client"), { code: "permission-denied" });
+  }
+  for (const patch of [{ date: "2026-12-26" }, { date: "2026-11-29" }, { date: "2026-11-31" },
+    { paymentMethod: "tilopay" }, { paymentMethod: undefined }]) {
+    await assert.rejects(h.run({ ...collect, ...patch }), { code: "invalid-argument" });
+  }
+  assert.deepEqual(h.store, before);
+  await h.set(variant, { ...h.get(variant), reservedStock: 1 });
+  for (const action of [collect, release]) {
+    await assert.rejects(h.run(action), { code: "failed-precondition" });
+  }
+  assert.deepEqual(h.get(path), before[path]);
+  assert.equal(h.get(variant).stock, 5);
+  assert.deepEqual(h.get(customer), before[customer]);
+});
+
+test("la carrera entre cobrar y cancelar se resuelve de forma atómica sin descontar dos veces", async () => {
+  for (const first of [collect, release]) {
+    const h = setup();
+    await h.run(reserve);
+    const second = first === collect ? release : collect;
+    h.db.beforeCommit = async () => {
+      h.db.beforeCommit = null;
+      await h.run(first);
+    };
+    await assert.rejects(h.run(second), { code: "failed-precondition" });
+    assert.ok(h.stats.retries > 0);
+    const paid = first === collect;
+    assert.equal(h.get(path).status, paid ? "completed" : "cancelled");
+    assert.equal(h.get(variant).stock, paid ? 3 : 5);
+    assert.equal(h.get(variant).reservedStock, 2);
+    assert.equal(h.get(customer).totalOrders, paid ? 2 : 1);
+    assert.equal(h.get(customer).totalSpent, paid ? 34100.25 : 100.25);
+  }
+});
