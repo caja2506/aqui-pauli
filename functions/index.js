@@ -32,4 +32,5 @@ module.exports = {
   ...require("./adminPurchases"),
   ...require("./adminChat"),
   ...require("./adminPhotos"),
+  ...require("./inventoryEdit"),
 };

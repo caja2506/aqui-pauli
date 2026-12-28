@@ -143,3 +143,13 @@ test('las fotos de productos se despliegan sin tocar reglas, pedidos ni pasarela
   assert.ok(firebaseDeployTargets([...files, 'functions/paypal.js'], previous, next).includes('paypalCaptureOrder'));
   assert.ok(firebaseDeployTargets([]).includes('functions:default:uploadProductPhoto'));
 });
+
+test('la edición de inventario solo publica su función cuando los cambios están aislados', () => {
+  const next = before.replace('};', '  ...require("./inventoryEdit"),\n};');
+  const files = ['functions/inventoryEdit.js', 'functions/lib/inventoryEdit.js', 'functions/lib/inventoryFields.mjs',
+    'functions/test/inventoryEdit.test.js', 'functions/index.js', 'scripts/firebase-deploy-targets.mjs'];
+  assert.equal(firebaseDeployTargets(files, before, next), 'functions:default:manageInventoryItem');
+  assert.equal(firebaseDeployTargets(['functions/lib/inventoryFields.mjs']), 'functions:default:manageInventoryItem');
+  assert.ok(firebaseDeployTargets(files, before, next.replace('orders', 'payments')).includes('functions:default:manageAdminSale'));
+  assert.ok(firebaseDeployTargets([...files, 'functions/orders.js'], before, next).includes('functions:default:manageInventoryItem'));
+});

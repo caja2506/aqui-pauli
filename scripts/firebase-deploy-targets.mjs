@@ -9,7 +9,7 @@ const existingFunctions = [
   'createOrderWithReservation', 'deleteOrder', 'manageCashOnDeliveryOrder', 'submitPaymentProof', 'approvePaymentManually',
   'quoteCartDelivery', 'validateDiscountCode', 'generateDiscountBatch', 'releaseOrderDiscount',
   'paypalCreateOrder', 'paypalCaptureOrder', 'paypalGetQuote', 'cleanExpiredReservations',
-  'manageAdminSale', 'manageAdminPurchase', 'interpretAdminChat', 'uploadProductPhoto',
+  'manageAdminSale', 'manageAdminPurchase', 'interpretAdminChat', 'uploadProductPhoto', 'manageInventoryItem',
   'importSupplierCatalog', 'lookupExternalPrice', 'getPricingExchangeRate',
 ];
 const giveawayFiles = new Set([
@@ -38,6 +38,15 @@ function withoutGiveawayExport(source) {
 export function firebaseDeployTargets(changedPaths, indexBefore = '', indexAfter = '') {
   const catalogFiles = ['functions/lib/catalogId.mjs', 'functions/lib/metaFeed.js', 'functions/test/metaFeed.test.js'];
   const backendPaths = changedPaths.filter(path => path.startsWith('functions/') || path === 'firestore.rules');
+  const inventoryFiles = ['functions/inventoryEdit.js', 'functions/lib/inventoryEdit.js',
+    'functions/lib/inventoryFields.mjs', 'functions/test/inventoryEdit.test.js'];
+  const withoutInventory = s => s.replace(/^  \.\.\.require\("\.\/inventoryEdit"\),\r?\n/gm, '');
+  const isolatedInventory = !changedPaths.includes('functions/index.js')
+    || (indexBefore && indexAfter && withoutInventory(indexBefore) === withoutInventory(indexAfter));
+  if (isolatedInventory && backendPaths.some(path => inventoryFiles.includes(path))
+      && backendPaths.every(path => [...inventoryFiles, 'functions/index.js'].includes(path))) {
+    return 'functions:default:manageInventoryItem';
+  }
   const photoFiles = ['functions/adminPhotos.js', 'functions/lib/adminPhotos.js',
     'functions/lib/checkPhotoStorage.js', 'functions/test/adminPhotos.test.js'];
   const withoutPhotos = s => s.replace(/^  \.\.\.require\("\.\/adminPhotos"\),\r?\n/gm, '');
