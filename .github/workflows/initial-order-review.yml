@@ -1,0 +1,27 @@
+name: Review initial order history
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/initial-order-review.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    if: github.repository == 'caja2506/aqui-pauli' && github.event.before == '2499ba19f1481408f77183741ae7d4909716e994'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '22'
+      - run: npm ci --prefix functions --ignore-scripts --no-fund --no-audit
+      - name: Count orders and check for payment and inventory activity
+        run: node scripts/initial-order-review.cjs
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_AQUI_PAULI }}
