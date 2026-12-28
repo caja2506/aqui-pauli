@@ -10,6 +10,7 @@ import { sportswearTypes, sportswearType } from '../../utils/sportswear';
 import { formatCRC } from '../../utils/formatters';
 import { getVariantPrice } from '../../utils/productPrice';
 import { InventoryFilters, LeggingForm, MainPhotoForm, StockForm, SubcategoryForm, ViewForm } from '../../components/admin/InventoryForm';
+import InventoryEditor from '../../components/admin/InventoryEditor';
 import LoadError from '../../components/ui/LoadError';
 
 const loading = <p role="status" className="p-8 text-sm font-semibold text-slate-600">Cargando inventario…</p>;
@@ -71,8 +72,8 @@ function Inventory({ uid, saved, products, categories, brands }) {
           <button onClick={() => setModal('new')} className={button + ' text-white bg-rose-600 hover:bg-rose-700'}><Plus size={18}/> Nueva prenda</button>
         </div>
       </div>
-      {notice && <div role="status" className="flex items-center gap-2 rounded-xl bg-emerald-50 px-3 py-2 text-emerald-900 text-sm">
-        <Check className="size-4 shrink-0"/><span className="flex-1">{notice}</span>
+      {notice && <div role="status" className="sticky top-0 z-10 flex items-center gap-2 rounded-xl bg-emerald-50 px-3 py-2 text-emerald-900 text-sm">
+        <Check className="size-4 shrink-0"/><span className="flex-1 min-w-0 break-words">{notice}</span>
         <button aria-label="Cerrar aviso" className="p-1.5" onClick={() => setNotice('')}><X size={16}/></button>
       </div>}
       <div className="space-y-3">
@@ -143,6 +144,8 @@ function Inventory({ uid, saved, products, categories, brands }) {
           <div className="space-y-3">
             {Array.from(groups, ([product, items]) => <Model key={product.id} product={product} items={items} view={view}
               subcategory={subcategoryLabels.get(sportswearType(product, categoryById))}
+              archived={data.variants[product.id].filter(v => v.deleted)}
+              onEdit={focusVariantId => setModal({ edit: product.id, focusVariantId })}
               onPhoto={() => setModal({ photo: product })}
               onClassify={() => setModal({ classify: product })} onAdjust={setModal}/>)}
           </div>
@@ -157,8 +160,12 @@ function Inventory({ uid, saved, products, categories, brands }) {
         clear('licras', subcategory);
         setSearch(name);
         document.getElementById('admin-content')?.scrollTo(0, 0);
-        done('Borrador guardado. Podés revisarlo y publicarlo desde Productos.');
+        done('Borrador guardado. Usá Editar para completar la ficha o publicarla.');
       }}/>}
+      {modal?.edit && <InventoryEditor key={modal.edit} {...shared} productId={modal.edit}
+        focusVariantId={modal.focusVariantId} onSaved={({ name }) => {
+          done('Cambios guardados en «' + name + '». Si no aparece, revisá los filtros de la lista.');
+        }}/>}
       {modal?.classify && <SubcategoryForm {...shared} product={modal.classify} onSaved={() => done('Subcategoría guardada en Inventario y Ventas.')}/>}
       {modal?.photo && <MainPhotoForm product={modal.photo} onClose={shared.onClose} onSaved={() => done('Foto principal actualizada.')}/>}
       {modal?.variant && <StockForm row={modal} onClose={shared.onClose} onSaved={() => done('Existencias actualizadas.')}/>}
@@ -166,7 +173,8 @@ function Inventory({ uid, saved, products, categories, brands }) {
   );
 }
 
-function Model({ product, items, view, subcategory, onPhoto, onClassify, onAdjust }) {
+function Model({ product, items, view, subcategory, archived, onEdit, onPhoto, onClassify, onAdjust }) {
+  const returned = archived.find(v => v.stock > 0);
   const image = product.images?.[0] || items[0].variant?.imageUrl;
   const action = product.images?.[0] ? 'Cambiar foto' : 'Agregar foto';
   return (
@@ -188,13 +196,22 @@ function Model({ product, items, view, subcategory, onPhoto, onClassify, onAdjus
               className="inline-flex min-w-0 items-center gap-1 rounded-lg bg-rose-50 px-2 py-2 text-rose-700 font-semibold hover:bg-rose-100">
               <Tag size={13} className="shrink-0"/><span className="break-words min-w-0">{subcategory || 'Clasificar'}</span>
             </button>
+            <Link to="/admin/productos" state={{ productId: product.id }}
+              className="inline-flex gap-1 items-center py-2 hover:underline" aria-label={'Ver ' + product.name + ' en Productos'}>
+              Productos <ArrowUpRight size={14}/>
+            </Link>
           </div>
         </div>
-        <Link to="/admin/productos" state={{ productId: product.id }}
-          className="inline-flex gap-1 items-center text-xs text-rose-700 font-bold py-3 shrink-0 hover:underline" aria-label={'Ver ' + product.name + ' en Productos'}>
-          Productos <ArrowUpRight size={15}/>
-        </Link>
+        <button type="button" onClick={() => onEdit()} aria-label={'Editar modelo ' + product.name}
+          className="inline-flex gap-1.5 items-center justify-center text-sm bg-rose-700 text-white font-bold min-h-11 px-3 rounded-xl shrink-0 hover:bg-rose-800">
+          <Pencil size={15}/>Editar
+        </button>
       </div>
+      {!!archived.length && <button type="button" onClick={() => onEdit((returned || archived[0]).id)}
+        className={'px-3 sm:px-5 text-left min-h-11 text-xs font-semibold w-full ' +
+          (returned ? 'text-amber-900 bg-amber-50' : 'text-slate-600 hover:bg-slate-50')}>
+        {returned ? 'Hay unidades en variantes archivadas. Tocá para revisarlas.' : 'Ver variantes archivadas (' + archived.length + ')'}
+      </button>}
       <ul className="divide-y divide-slate-100 border-t border-slate-100">
         {items.map(row => {
           const { variant, physical, reserved, free, kind } = row;
@@ -202,7 +219,12 @@ function Model({ product, items, view, subcategory, onPhoto, onClassify, onAdjus
           const label = variant?.name || Object.values(variant?.attributes || {}).join(' / ') || 'Única';
           return <li key={variant?.id || 'missing'} className="flex items-center justify-between flex-wrap gap-2 px-3 py-3 sm:px-5">
             <div className="flex-1 min-w-[min(100%,10rem)]">
-              <div className="font-semibold text-sm break-words">{variant ? label : 'Sin variantes'}</div>
+              <button type="button" onClick={() => onEdit(variant?.id || 'variants')}
+                aria-label={variant ? 'Editar variante ' + product.name + ' ' + label : 'Agregar variantes a ' + product.name}
+                className="inline-flex items-center gap-2 max-w-full min-h-10 font-semibold text-sm text-left hover:text-rose-800">
+                <span className="min-w-0 break-words">{variant ? label : 'Agregar variantes'}</span>
+                <Pencil className="shrink-0 text-rose-700" size={14}/>
+              </button>
               <div className="flex flex-wrap gap-x-3 gap-y-1 mt-0.5 text-xs text-slate-500">
                 {view.showSku && variant?.sku && <span className="break-all">{variant.sku}</span>}
                 {view.showPrice && variant && <span>{price ? formatCRC(price) : 'Sin precio'}</span>}
@@ -232,9 +254,9 @@ function Model({ product, items, view, subcategory, onPhoto, onClassify, onAdjus
               </Link>}
               <button title="Ajustar existencias" aria-label={'Ajustar ' + product.name + ' ' + label} onClick={() => onAdjust(row)}
                 className="inline-flex items-center gap-1.5 rounded-xl text-rose-700 bg-rose-50 hover:bg-rose-100 h-11 px-3 text-xs font-bold">
-                <Pencil size={14}/> <span className="max-sm:sr-only">Ajustar</span>
+                <SlidersHorizontal size={14}/> <span className="max-sm:sr-only">Ajustar</span>
               </button>
-            </div> : <p className="text-xs font-semibold text-slate-600">{{ order: 'Bajo pedido', invalid: 'Revisar cantidades', missing: 'Agregá tallas desde Productos' }[kind]}</p>}
+            </div> : <p className="text-xs font-semibold text-slate-600">{{ order: 'Bajo pedido', invalid: 'Revisar cantidades', missing: 'Sin variantes' }[kind]}</p>}
           </li>;
         })}
       </ul>

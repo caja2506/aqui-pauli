@@ -140,7 +140,7 @@ export default function ProductsPage() {
 
   const loadVariants = async (productId) => {
     const snap = await getDocs(collection(db, 'products', productId, 'variants'));
-    const vars = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (a.order || 0) - (b.order || 0));
+    const vars = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(v => !v.deleted).sort((a, b) => (a.order || 0) - (b.order || 0));
     setProductVariants(prev => ({ ...prev, [productId]: vars }));
   };
 
